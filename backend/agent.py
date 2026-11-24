@@ -483,6 +483,12 @@ LEVEL_PERSONA_GUIDES = {
 async def process_chat(chat_req: ChatRequest, user_role: Union[str, list, None] = "user", user_persona: str = "",
                        username: str = "Guest", on_progress=None, on_token=None, division_code: Optional[str] = None,
                        job_level: Optional[str] = "staff", oidc_sub: Optional[str] = None) -> ChatResponse:
+    from auth import set_dashboard_user_id, set_dashboard_username
+    if oidc_sub:
+        set_dashboard_user_id(oidc_sub)
+    if username:
+        set_dashboard_username(username)
+
     # 0.0 Penanganan Cepat Perintah Slash (Slash Commands)
     raw_message = (chat_req.message or "").strip()
     raw_lower = raw_message.lower()
@@ -1246,15 +1252,20 @@ async def process_chat(chat_req: ChatRequest, user_role: Union[str, list, None] 
     tool_errors: dict = {}
     try:
         all_mcp_tools = await mcp_manager.get_all_tools(
-            server_filter=target_srv, allowed_connectors=allowed_connectors, errors=tool_errors
+            server_filter=target_srv, allowed_connectors=allowed_connectors, errors=tool_errors, user_id=oidc_sub
         )
     except TypeError:
         try:
             all_mcp_tools = await mcp_manager.get_all_tools(
-                server_filter=target_srv, allowed_connectors=allowed_connectors
+                server_filter=target_srv, allowed_connectors=allowed_connectors, errors=tool_errors
             )
         except TypeError:
-            all_mcp_tools = await mcp_manager.get_all_tools(server_filter=target_srv)
+            try:
+                all_mcp_tools = await mcp_manager.get_all_tools(
+                    server_filter=target_srv, allowed_connectors=allowed_connectors
+                )
+            except TypeError:
+                all_mcp_tools = await mcp_manager.get_all_tools(server_filter=target_srv)
     if not all_mcp_tools:
         # Ketiadaan gateway tidak boleh mematikan percakapan umum. Model tetap
         # menjawab tanpa tool; prompt di bawah memberitahukan bahwa tidak ada
@@ -2124,6 +2135,7 @@ async def process_chat(chat_req: ChatRequest, user_role: Union[str, list, None] 
                         sap_target=sap_target,
                         sap_credentials=user_sap_credentials,
                         sql_target=sql_target,
+                        user_id=oidc_sub,
                     )
                     
                     _raise_if_sap_credential_rejected(server_name, tool_result)
@@ -2357,6 +2369,7 @@ async def process_chat(chat_req: ChatRequest, user_role: Union[str, list, None] 
                     sap_target=sap_target,
                     sap_credentials=user_sap_credentials,
                     sql_target=sql_target,
+                    user_id=oidc_sub,
                 )
                 _raise_if_sap_credential_rejected(server_name, result)
                 texts = []

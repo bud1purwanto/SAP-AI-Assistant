@@ -531,18 +531,18 @@ class MCPManager:
                 return s["url"].rstrip("/"), headers
         raise RuntimeError(f"MCP server '{name}' tidak ditemukan di registry.")
 
-    def get_client(self, name: str) -> StreamableHttpClient:
+    def get_client(self, name: str, user_id: Optional[str] = None) -> StreamableHttpClient:
         """Per-user MCP client authenticated with user's personal MCP token, OIDC Bearer token, or dedicated auth_token."""
         from auth import get_dashboard_access_token, get_dashboard_user_id
         access_token = get_dashboard_access_token()
-        user_id = get_dashboard_user_id()
+        resolved_user_id = user_id or get_dashboard_user_id()
         url, headers = self._get_client_config(name)
         gw_headers = dict(headers or {})
         dedicated_token = gw_headers.pop("auth_token", None)
 
         user_mcp_token = None
-        if user_id:
-            user_mcp_token = resolve_user_mcp_token(user_id, name)
+        if resolved_user_id:
+            user_mcp_token = resolve_user_mcp_token(resolved_user_id, name)
 
         if name in ("sap", "sql", "rag", "email"):
             if not user_mcp_token and not access_token:
@@ -558,7 +558,7 @@ class MCPManager:
         else:
             raise PermissionError("Sesi dashboard-mcp tidak ditemukan atau telah kedaluwarsa.")
 
-        cache_key = (name, user_id, gw_headers.get("Authorization"))
+        cache_key = (name, resolved_user_id, gw_headers.get("Authorization"))
         if cache_key not in self.clients or self.clients[cache_key].url != url:
             refresher = self._session_token_refresher()
             self.clients[cache_key] = StreamableHttpClient(
@@ -1029,6 +1029,7 @@ class MCPManager:
         server_filter: str = "all",
         allowed_connectors: Optional[set] = None,
         errors: Optional[dict] = None,
+        user_id: Optional[str] = None,
     ) -> list[dict]:
         """Kumpulkan katalog tool. Bila `errors` diberikan, kegagalan per konektor
         dicatat sebagai {"sap": "auth" | "error"} agar pemanggil tidak menebak."""
@@ -1069,6 +1070,9 @@ class MCPManager:
                 is_sql = True
                 is_rag = True
                 is_email = True
+        if user_id:
+            from auth import set_dashboard_user_id
+            set_dashboard_user_id(user_id)
         async with httpx.AsyncClient() as http_client:
             # Katalog gateway independen. Ambil secara paralel agar sebuah
             # gateway yang lambat tidak menahan gateway lainnya secara berantai
@@ -1184,6 +1188,7 @@ class MCPManager:
         sap_target: str = None,
         sap_credentials: Optional[dict] = None,
         sql_target: str = None,
+        user_id: Optional[str] = None,
     ) -> MCPCallResult:
         """Panggil satu tool MCP.
 
@@ -1193,6 +1198,10 @@ class MCPManager:
         request user lain tidak dapat menyisip di antaranya dan mengalihkan
         query ke sistem yang salah.
         """
+
+        if user_id:
+            from auth import set_dashboard_user_id
+            set_dashboard_user_id(user_id)
 
         if server_name == "sap" and not sap_target:
             return MCPCallResult(

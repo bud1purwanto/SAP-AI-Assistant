@@ -24,6 +24,12 @@ from auth import (
     get_current_user_optional,
     get_dashboard_access_token,
     set_dashboard_access_token,
+    get_dashboard_user_id,
+    set_dashboard_user_id,
+    get_dashboard_session_id,
+    set_dashboard_session_id,
+    get_dashboard_username,
+    set_dashboard_username,
 )
 from auth import require_superadmin as require_superadmin_token
 from config import settings, _EPHEMERAL_SESSION_SECRET
@@ -3188,8 +3194,17 @@ async def chat_stream_endpoint(
     """
     is_guest = not user or bool(user.get("is_guest", True))
     dashboard_token = (user or {}).get("dashboard_token") or get_dashboard_access_token()
+    dashboard_user_id = (user or {}).get("sub") or get_dashboard_user_id()
+    dashboard_session_id = (user or {}).get("session_id") or get_dashboard_session_id()
+    dashboard_username = (user or {}).get("username") or get_dashboard_username()
     if dashboard_token:
         set_dashboard_access_token(dashboard_token)
+    if dashboard_user_id:
+        set_dashboard_user_id(dashboard_user_id)
+    if dashboard_session_id:
+        set_dashboard_session_id(dashboard_session_id)
+    if dashboard_username:
+        set_dashboard_username(dashboard_username)
     queue: asyncio.Queue = asyncio.Queue()
     async def on_progress(*args, **event):
         if args:
@@ -3210,6 +3225,12 @@ async def chat_stream_endpoint(
     async def run():
         if dashboard_token:
             set_dashboard_access_token(dashboard_token)
+        if dashboard_user_id:
+            set_dashboard_user_id(dashboard_user_id)
+        if dashboard_session_id:
+            set_dashboard_session_id(dashboard_session_id)
+        if dashboard_username:
+            set_dashboard_username(dashboard_username)
         try:
             response = await _run_chat(
                 request, chat_req, user, on_progress=on_progress, on_token=on_token
@@ -3329,8 +3350,17 @@ async def _run_chat(
 ) -> ChatResponse:
     """Alur chat yang dipakai bersama endpoint biasa dan endpoint streaming."""
     dashboard_token = (user or {}).get("dashboard_token") or get_dashboard_access_token()
+    dashboard_user_id = (user or {}).get("sub") or get_dashboard_user_id()
+    dashboard_session_id = (user or {}).get("session_id") or get_dashboard_session_id()
+    dashboard_username = (user or {}).get("username") or get_dashboard_username()
     if dashboard_token:
         set_dashboard_access_token(dashboard_token)
+    if dashboard_user_id:
+        set_dashboard_user_id(dashboard_user_id)
+    if dashboard_session_id:
+        set_dashboard_session_id(dashboard_session_id)
+    if dashboard_username:
+        set_dashboard_username(dashboard_username)
     is_guest = user.get("is_guest", True)
     oidc_sub = ""
     if is_guest:
