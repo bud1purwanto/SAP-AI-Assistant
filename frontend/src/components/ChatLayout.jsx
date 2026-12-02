@@ -1,11 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, ArrowUpRight, Bell, BookOpen, Bot, Building2, Calendar, Check, ChevronDown, ChevronRight, Code, Cpu, Database, FileSpreadsheet, Globe, Laptop, Layers, LayoutDashboard, Loader2, Lock, LogIn, LogOut, Mail, Menu, MessageSquare, Monitor, Moon, MoreVertical, Package, Pencil, Plus, RefreshCw, Search, Server, Settings, ShieldAlert, ShieldCheck, Sparkles, Sun, Trash2, TrendingUp, X, Zap,
+  AlertTriangle, ArrowDown, ArrowUpRight, Bell, BookOpen, Bot, Building2, Calendar, Check, ChevronDown, ChevronRight, Code, Cpu, Database, FileSpreadsheet, Globe, Laptop, Layers, LayoutDashboard, Loader2, Lock, LogIn, LogOut, Mail, Menu, MessageSquare, Monitor, Moon, MoreVertical, Package, Pencil, Plus, RefreshCw, Search, Server, Settings, ShieldAlert, ShieldCheck, Sparkles, Sun, Trash2, TrendingUp, X, Zap,
 } from 'lucide-react';
 
 import AdminDashboard from './AdminDashboard';
 import ChatInput from './ChatInput';
 import ChatMessage from './ChatMessage';
+import CommandPalette from './CommandPalette';
 import ConfirmModal from './ConfirmModal';
 import LoginModal from './LoginModal';
 import SettingsModal from './SettingsModal';
@@ -398,6 +399,20 @@ const ChatLayout = () => {
   const messagesContentRef = useRef(null);
   // Apakah pengguna sedang mengikuti di dasar percakapan.
   const mengikutiDasarRef = useRef(true);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+
+  // Shortcut global Ctrl+K / ⌘K untuk Command Palette
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Key aktif untuk session yang sedang dibuka
   const activeSessionKey = currentSessionId || DRAFT_SESSION_KEY;
@@ -613,6 +628,36 @@ const ChatLayout = () => {
     if (!el) return true;
     return el.scrollHeight - el.scrollTop - el.clientHeight < 120;
   }, []);
+
+  const handleChatScroll = useCallback(() => {
+    const near = isNearBottom();
+    mengikutiDasarRef.current = near;
+    setShowScrollBottom(!near && currentMessages.length > 0);
+  }, [isNearBottom, currentMessages.length]);
+
+  useEffect(() => {
+    setShowScrollBottom(!isNearBottom() && currentMessages.length > 0);
+  }, [activeSessionKey, currentMessages.length, isNearBottom]);
+
+  const activeConnectorChips = useMemo(() => {
+    const enabled = Array.isArray(connectorConfig?.enabled) ? connectorConfig.enabled : [];
+    const chips = [];
+    if (enabled.includes('sap')) {
+      const target = connectorConfig?.sapTarget || (activeServer.startsWith('sap:') ? activeServer.slice(4) : '');
+      chips.push({ id: 'sap', label: target ? `SAP (${target})` : 'SAP' });
+    }
+    if (enabled.includes('sql')) {
+      const target = connectorConfig?.sqlTarget || (activeServer.startsWith('sql:') ? activeServer.slice(4) : '');
+      chips.push({ id: 'sql', label: target ? `SQL (${target})` : 'SQL' });
+    }
+    if (enabled.includes('email')) {
+      chips.push({ id: 'email', label: 'Email' });
+    }
+    if (enabled.includes('rag')) {
+      chips.push({ id: 'rag', label: 'SOP' });
+    }
+    return chips;
+  }, [connectorConfig, activeServer]);
 
   const fetchServers = useCallback(async () => {
     try {
@@ -3063,13 +3108,23 @@ const ChatLayout = () => {
           />
         ) : (
           <>
-            <div ref={scrollContainerRef} className="app-chat-scroll flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-8 py-4 sm:py-8 overscroll-contain max-w-full w-full" style={{ overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch', touchAction: 'pan-y' }}>
+            <div
+              ref={scrollContainerRef}
+              onScroll={handleChatScroll}
+              className="app-chat-scroll flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-8 py-4 sm:py-8 overscroll-contain max-w-full w-full relative"
+              style={{ overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch', touchAction: 'pan-y' }}
+            >
               <div ref={messagesContentRef} className="max-w-3xl mx-auto space-y-4 sm:space-y-6 min-w-0 max-w-full w-full overflow-hidden">
                 {currentMessages.map((msg, index) => (
                   <ChatMessage
                     key={msg.id || `msg-${index}`}
                     message={msg}
                     tts={tts}
+                    isLastAssistant={
+                      !isCurrentLoading &&
+                      msg.role === 'assistant' &&
+                      index === currentMessages.length - 1
+                    }
                     onBukaPanel={bukaPanel}
                     onSendMessage={handleSendMessage}
                     onRegenerate={
@@ -3111,9 +3166,18 @@ const ChatLayout = () => {
                 )}
 
                 {loadingSessionId === activeSessionKey && currentMessages.length === 0 && !isCurrentLoading && (
-                  <div className="flex items-center justify-center py-12 text-xs text-content-muted gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin text-accent" aria-hidden="true" />
-                    <span>{t('common.loading')}</span>
+                  <div className="space-y-5 py-4 animate-pulse" aria-busy="true" aria-label={t('common.loading')}>
+                    <div className="flex justify-end">
+                      <div className="h-10 w-52 sm:w-64 rounded-3xl rounded-tr-sm bg-surface-sunken border border-line/60" />
+                    </div>
+                    <div className="flex items-start gap-3">
+                      <div className="hidden sm:block w-8 h-8 rounded-xl bg-surface-sunken border border-line/60 shrink-0" />
+                      <div className="flex-1 space-y-2.5 rounded-3xl bg-surface-raised/70 border border-line/60 p-4 sm:p-5">
+                        <div className="h-3.5 w-3/4 rounded-full bg-surface-sunken" />
+                        <div className="h-3.5 w-full rounded-full bg-surface-sunken" />
+                        <div className="h-3.5 w-5/6 rounded-full bg-surface-sunken" />
+                      </div>
+                    </div>
                   </div>
                 )}
 
@@ -3128,9 +3192,24 @@ const ChatLayout = () => {
               </div>
             </div>
 
+            {showScrollBottom && (
+              <div className="pointer-events-none relative w-full max-w-3xl mx-auto">
+                <button
+                  type="button"
+                  onClick={() => scrollToBottom(true)}
+                  className="pointer-events-auto absolute right-3 sm:right-6 bottom-2 z-20 w-9 h-9 rounded-full bg-surface-raised/95 hover:bg-surface-hover border border-line shadow-lg text-content-secondary hover:text-accent flex items-center justify-center transition-all cursor-pointer active:scale-95 backdrop-blur-sm"
+                  title={t('chat.scrollToBottom')}
+                  aria-label={t('chat.scrollToBottom')}
+                >
+                  <ArrowDown className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
             <ChatInput
               user={user}
               isGuest={isGuest}
+              activeConnectors={activeConnectorChips}
               onRequireLogin={() => {
                 setCustomLoginMsg(t('login.requiredPrompt'));
                 setIsLoginModalOpen(true);
@@ -3154,6 +3233,17 @@ const ChatLayout = () => {
       </main>
 
       <SidePanel isi={isiPanel} onTutup={tutupPanel} />
+
+      <CommandPalette
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        sessions={sessions}
+        onSelectSession={(sid) => loadSession(sid)}
+        onNewChat={createNewSession}
+        onToggleTheme={cycleTheme}
+        onOpenSettings={() => openSettings('persona')}
+        currentTheme={theme}
+      />
 
       {/* Modals */}
       <LoginModal

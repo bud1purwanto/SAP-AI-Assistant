@@ -279,6 +279,7 @@ const ChatInput = ({
   suggestions = null,
   onClearChat,
   onOpenScheduledTasks,
+  activeConnectors = [],
 }) => {
   const { t, language } = useLanguage();
   const [input, setInput] = useState('');
@@ -746,6 +747,23 @@ const ChatInput = ({
         {isDragging && (
           <div className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl sm:rounded-3xl bg-accent-soft/80 backdrop-blur-xs border-2 border-dashed border-accent text-accent font-semibold text-xs sm:text-sm">
             {t('input.dragDrop')}
+          </div>
+        )}
+
+        {!isGuest && Array.isArray(activeConnectors) && activeConnectors.length > 0 && (
+          <div className="flex items-center gap-1.5 px-2.5 pt-1 pb-1.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none] border-b border-line/40 mb-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-content-subtle shrink-0">
+              {t('input.activeSources')}
+            </span>
+            {activeConnectors.map((conn) => (
+              <span
+                key={conn.id}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-medium bg-surface-sunken border border-line/70 text-content-muted shrink-0"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                <span>{conn.label}</span>
+              </span>
+            ))}
           </div>
         )}
 

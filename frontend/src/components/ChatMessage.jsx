@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import { BarChart3, BookOpen, Check, ChevronDown, ChevronUp, Columns2, Copy, Database, Download, FileSpreadsheet, FileText, FileType, Image as ImageIcon, Info, Mail, Pause, Pencil, Play, RefreshCw, Server, Sparkles, Terminal, ThumbsDown, ThumbsUp, User, Volume2, VolumeX, X } from 'lucide-react';
+import { BarChart3, BookOpen, Check, ChevronDown, ChevronUp, Columns2, Copy, Database, Download, FileSpreadsheet, FileText, FileType, Image as ImageIcon, Info, Mail, Maximize2, Pause, Pencil, Play, RefreshCw, Server, Sparkles, Terminal, ThumbsDown, ThumbsUp, User, Volume2, VolumeX, X } from 'lucide-react';
 import ActionCard from './ActionCard';
 import DataChart, { parseNumericValue } from './DataChart';
 import { api, fetchArtifactBlob, fetchAttachmentBlob } from '../lib/api';
@@ -273,7 +273,10 @@ const ScrollableTable = ({ children }) => {
   const scrollRef = useRef(null);
   const [overflows, setOverflows] = useState(false);
   const [tableData, setTableData] = useState(null);
+  const [rawTable, setRawTable] = useState(null);
   const [viewMode, setViewMode] = useState('table'); // 'table' | 'chart'
+  const [copiedTable, setCopiedTable] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -288,7 +291,16 @@ const ScrollableTable = ({ children }) => {
     return () => observer.disconnect();
   }, []);
 
-  // Ekstrak data tabel dari DOM untuk opsi Visualisasi & CSV
+  useEffect(() => {
+    if (!isExpanded) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setIsExpanded(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isExpanded]);
+
+  // Ekstrak data tabel dari DOM untuk opsi Copy, Fullscreen, Visualisasi & CSV
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -301,6 +313,10 @@ const ScrollableTable = ({ children }) => {
     const rows = rowElements.map((tr) =>
       Array.from(tr.querySelectorAll('td')).map((td) => td.textContent.trim())
     );
+
+    if (headers.length > 0 && rows.length >= 1) {
+      setRawTable({ headers, rows });
+    }
 
     if (headers.length > 0 && rows.length >= 2) {
       let hasNumeric = false;
@@ -320,11 +336,26 @@ const ScrollableTable = ({ children }) => {
     }
   }, [children]);
 
+  const handleCopyTable = async () => {
+    const src = rawTable || tableData;
+    if (!src) return;
+    const tsv = [
+      src.headers.join('\t'),
+      ...src.rows.map((r) => r.map((c) => String(c ?? '').replace(/\s+/g, ' ').trim()).join('\t')),
+    ].join('\n');
+    const ok = await copyToClipboard(tsv);
+    if (ok) {
+      setCopiedTable(true);
+      setTimeout(() => setCopiedTable(false), 2000);
+    }
+  };
+
   const handleDownloadCsv = () => {
-    if (!tableData) return;
+    const src = rawTable || tableData;
+    if (!src) return;
     const csvContent = [
-      tableData.headers.map((h) => `"${String(h).replace(/"/g, '""')}"`).join(','),
-      ...tableData.rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')),
+      src.headers.map((h) => `"${String(h).replace(/"/g, '""')}"`).join(','),
+      ...src.rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')),
     ].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -340,45 +371,80 @@ const ScrollableTable = ({ children }) => {
 
   return (
     <div className="my-3.5 w-full max-w-full">
-      {tableData && (
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1 p-0.5 rounded-xl bg-surface-sunken border border-line text-xs">
+      {(tableData || rawTable) && (
+        <div className="mb-2 flex items-center justify-between gap-2 flex-wrap">
+          {tableData ? (
+            <div className="flex items-center gap-1 p-0.5 rounded-xl bg-surface-sunken border border-line text-xs">
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
+                  viewMode === 'table'
+                    ? 'bg-surface-raised text-content font-semibold shadow-xs'
+                    : 'text-content-muted hover:text-content'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{t('chart.table')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('chart')}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
+                  viewMode === 'chart'
+                    ? 'bg-surface-raised text-accent font-semibold shadow-xs'
+                    : 'text-content-muted hover:text-content'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>{t('chart.chart')}</span>
+              </button>
+            </div>
+          ) : (
+            <div />
+          )}
+
+          <div className="flex items-center gap-1.5 ml-auto">
             <button
               type="button"
-              onClick={() => setViewMode('table')}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
-                viewMode === 'table'
-                  ? 'bg-surface-raised text-content font-semibold shadow-xs'
-                  : 'text-content-muted hover:text-content'
-              }`}
+              onClick={handleCopyTable}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-content-muted hover:text-content bg-surface-sunken hover:bg-surface-hover border border-line rounded-xl transition-colors cursor-pointer"
+              title={t('table.copy')}
+              aria-label={t('table.copy')}
             >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>{t('chart.table')}</span>
+              {copiedTable ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                  <span className="hidden sm:inline text-emerald-500">{t('table.copied')}</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{t('table.copy')}</span>
+                </>
+              )}
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('chart')}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
-                viewMode === 'chart'
-                  ? 'bg-surface-raised text-accent font-semibold shadow-xs'
-                  : 'text-content-muted hover:text-content'
-              }`}
+              onClick={handleDownloadCsv}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-content-muted hover:text-content bg-surface-sunken hover:bg-surface-hover border border-line rounded-xl transition-colors cursor-pointer"
+              title={t('chart.downloadCsv')}
+              aria-label={t('chart.downloadCsv')}
             >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>{t('chart.chart')}</span>
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t('chart.downloadCsv')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsExpanded(true)}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-content-muted hover:text-content bg-surface-sunken hover:bg-surface-hover border border-line rounded-xl transition-colors cursor-pointer"
+              title={t('table.expand')}
+              aria-label={t('table.expand')}
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t('table.expand')}</span>
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={handleDownloadCsv}
-            className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-content-muted hover:text-content bg-surface-sunken hover:bg-surface-hover border border-line rounded-xl transition-colors cursor-pointer"
-            title={t('chart.downloadCsv')}
-            aria-label={t('chart.downloadCsv')}
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{t('chart.downloadCsv')}</span>
-          </button>
         </div>
       )}
 
@@ -402,8 +468,121 @@ const ScrollableTable = ({ children }) => {
           )}
         </>
       )}
+
+      {isExpanded && rawTable && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs p-2 sm:p-6 flex items-center justify-center animate-fadeIn"
+          onClick={() => setIsExpanded(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('table.fullscreenTitle')}
+        >
+          <div
+            className="w-full max-w-6xl max-h-[90vh] flex flex-col rounded-2xl bg-surface-raised border border-line shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-line bg-surface-sunken/70">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileSpreadsheet className="w-4 h-4 text-accent shrink-0" />
+                <span className="text-sm font-semibold text-content truncate">{t('table.fullscreenTitle')}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCopyTable}
+                  className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-content-muted hover:text-content bg-surface-raised hover:bg-surface-hover border border-line rounded-xl transition-colors cursor-pointer"
+                >
+                  {copiedTable ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedTable ? t('table.copied') : t('table.copy')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadCsv}
+                  className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-content-muted hover:text-content bg-surface-raised hover:bg-surface-hover border border-line rounded-xl transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{t('chart.downloadCsv')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsExpanded(false)}
+                  className="p-1.5 rounded-xl text-content-muted hover:text-content hover:bg-surface-hover border border-transparent hover:border-line transition-colors cursor-pointer"
+                  aria-label={t('table.close')}
+                  title={t('table.close')}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="overflow-auto flex-1 p-3 sm:p-4">
+              <table className="w-max min-w-full text-left text-xs sm:text-sm border-collapse">
+                <thead>
+                  <tr>
+                    {rawTable.headers.map((h, i) => (
+                      <th
+                        key={i}
+                        className="bg-surface-sunken px-4 py-3 text-left font-semibold text-content border-b border-line whitespace-nowrap sticky top-0"
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rawTable.rows.map((row, rIdx) => (
+                    <tr key={rIdx} className="hover:bg-surface-hover/50 transition-colors">
+                      {row.map((cell, cIdx) => (
+                        <td
+                          key={cIdx}
+                          className="px-4 py-2.5 text-content-secondary border-b border-line/50 align-middle whitespace-nowrap"
+                        >
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
+};
+
+const getContextualQuickActions = (message, t) => {
+  const sourcesText = Array.isArray(message?.sources)
+    ? message.sources.map((s) => `${s?.type || ''} ${s?.title || ''}`).join(' ').toLowerCase()
+    : '';
+  const body = (message?.content || '').toLowerCase();
+
+  if (sourcesText.includes('email') || /\b(email|inbox|kotak masuk|pengirim|subjek)\b/.test(body)) {
+    return [
+      { icon: '✨', label: t('chat.qaSummarizeEmails'), prompt: t('chat.qaSummarizeEmailsPrompt') },
+      { icon: '📧', label: t('chat.qaReadTopEmail'), prompt: t('chat.qaReadTopEmailPrompt') },
+      { icon: '🔍', label: t('chat.qaMoreDetails'), prompt: t('chat.qaMoreDetailsPrompt') },
+    ];
+  }
+  if (sourcesText.includes('sql') || /\b(sql|database|basis data|glpi|query|kueri)\b/.test(body)) {
+    return [
+      { icon: '🔍', label: t('chat.qaMoreDetails'), prompt: t('chat.qaMoreDetailsPrompt') },
+      { icon: '📊', label: t('chat.qaExplainQuery'), prompt: t('chat.qaExplainQueryPrompt') },
+      { icon: '📝', label: t('chat.qaExportSummary'), prompt: t('chat.qaExportSummaryPrompt') },
+    ];
+  }
+  if (sourcesText.includes('rag') || /\b(sop|prosedur|kebijakan|pedoman|manual)\b/.test(body)) {
+    return [
+      { icon: '🔍', label: t('chat.qaMoreDetails'), prompt: t('chat.qaMoreDetailsPrompt') },
+      { icon: '📦', label: t('chat.qaCheckSap'), prompt: t('chat.qaCheckSapPrompt') },
+      { icon: '📝', label: t('chat.qaExportSummary'), prompt: t('chat.qaExportSummaryPrompt') },
+    ];
+  }
+  return [
+    { icon: '🔍', label: t('chat.qaMoreDetails'), prompt: t('chat.qaMoreDetailsPrompt') },
+    { icon: '📄', label: t('chat.qaRelatedSop'), prompt: t('chat.qaRelatedSopPrompt') },
+    { icon: '📦', label: t('chat.qaCheckSap'), prompt: t('chat.qaCheckSapPrompt') },
+  ];
 };
 
 const ChatMessage = ({
@@ -414,6 +593,7 @@ const ChatMessage = ({
   onSendMessage,
   isStreaming = false,
   isRegenerating = false,
+  isLastAssistant = false,
   tts,
 }) => {
   const { t, language } = useLanguage();
@@ -688,8 +868,8 @@ const ChatMessage = ({
 
   return (
     <div className={`flex items-start gap-2.5 sm:gap-3.5 my-4 sm:my-5 group max-w-full overflow-hidden ${isStreaming ? 'animate-fadeIn transition-all duration-300' : ''}`}>
-      {/* Ref 1: Friendly Robot Avatar Container */}
-      <div className="relative mt-1 shrink-0">
+      {/* Ref 1: Friendly Robot Avatar Container (desktop/tablet di kiri; di HP pindah ke header baris atas agar lebar baca penuh) */}
+      <div className="hidden sm:block relative mt-1 shrink-0">
         <div className="w-8 h-8 rounded-xl bg-white dark:bg-surface-raised border border-blue-200/80 dark:border-line shadow-xs flex flex-col items-center justify-center relative">
           <div className="absolute -left-1 top-2.5 w-1 h-3 rounded-full bg-blue-500" />
           <div className="absolute -right-1 top-2.5 w-1 h-3 rounded-full bg-blue-500" />
@@ -701,15 +881,21 @@ const ChatMessage = ({
         </div>
       </div>
       
-      <div className="flex flex-col gap-1.5 max-w-[88%] sm:max-w-[85%] min-w-0 flex-1 overflow-hidden">
+      <div className="flex flex-col gap-1.5 w-full max-w-full sm:max-w-[90%] min-w-0 flex-1 overflow-hidden">
         {/* Label Header */}
-        <div className="flex items-center gap-2 mb-1.5 ml-1">
+        <div className="flex items-center gap-2 mb-1 sm:mb-1.5 ml-0.5 sm:ml-1">
+          <div className="sm:hidden w-6 h-6 rounded-lg bg-white dark:bg-surface-raised border border-blue-200/80 dark:border-line shadow-2xs flex items-center justify-center shrink-0">
+            <div className="w-4 h-2.5 bg-slate-900 rounded-sm flex items-center justify-center gap-0.5">
+              <span className="w-0.5 h-0.5 rounded-full bg-cyan-400" />
+              <span className="w-0.5 h-0.5 rounded-full bg-cyan-400" />
+            </div>
+          </div>
           <span className="text-xs font-semibold text-content-secondary">{t('chat.assistantName')}</span>
           {timeLabel && <span className="text-xs text-content-subtle">{timeLabel}</span>}
         </div>
 
-        {/* AI Card Bubble with Soft Clean Pastel Styling */}
-        <div className="relative px-4 sm:px-6 py-4 sm:py-5 rounded-3xl rounded-tl-sm text-[14px] sm:text-[14.5px] leading-relaxed bg-surface-raised border border-line text-content shadow-xs transition-all select-text break-words [overflow-wrap:anywhere] max-w-full overflow-hidden">
+        {/* AI Content: Full-width editorial di HP (< sm), Soft Card Bubble di Desktop (sm:) */}
+        <div className="relative px-0.5 py-0.5 sm:px-6 sm:py-5 rounded-none sm:rounded-3xl sm:rounded-tl-sm text-[14.5px] leading-relaxed bg-transparent sm:bg-surface-raised border-0 sm:border sm:border-line text-content shadow-none sm:shadow-xs transition-all select-text break-words [overflow-wrap:anywhere] max-w-full overflow-hidden">
           {Array.isArray(message.processSteps) && message.processSteps.length > 0 && (
             <ProcessCheckpointsSummary steps={message.processSteps} />
           )}
@@ -729,34 +915,23 @@ const ChatMessage = ({
             )}
           </div>
 
-          {/* Ref 1 & 2: Action Suggestion Pills under Assistant Responses */}
-          {!isStreaming && onSendMessage && (
+          {/* Contextual Quick Actions — hanya tampil pada jawaban AI terakhir */}
+          {!isStreaming && isLastAssistant && onSendMessage && (
             <div className="mt-3.5 pt-3 border-t border-line/60">
               <span className="text-[10px] font-bold text-content-subtle uppercase tracking-wider block mb-1.5">
-                {language === 'en' ? 'Quick Actions:' : 'Pilihan Tindakan:'}
+                {t('chat.quickActions')}
               </span>
               <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onSendMessage(language === 'en' ? 'Provide more details regarding this topic' : 'Tampilkan rincian lebih detail terkait ini')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-surface hover:bg-surface-hover text-content border border-line shadow-2xs transition-all cursor-pointer"
-                >
-                  <span>🔍 {language === 'en' ? 'More Details' : 'Rincian Detail'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSendMessage(language === 'en' ? 'Check related SOP documentation' : 'Cek dokumen SOP terkait')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-surface hover:bg-surface-hover text-content border border-line shadow-2xs transition-all cursor-pointer"
-                >
-                  <span>📄 {language === 'en' ? 'Related SOP' : 'Dokumen SOP'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSendMessage(language === 'en' ? 'Check live SAP status' : 'Cek status live di sistem SAP')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-surface hover:bg-surface-hover text-content border border-line shadow-2xs transition-all cursor-pointer"
-                >
-                  <span>📦 {language === 'en' ? 'Check SAP' : 'Cek Status SAP'}</span>
-                </button>
+                {getContextualQuickActions(message, t).map((qa, qIdx) => (
+                  <button
+                    key={qIdx}
+                    type="button"
+                    onClick={() => onSendMessage(qa.prompt)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-surface hover:bg-surface-hover text-content border border-line shadow-2xs transition-all cursor-pointer active:scale-95"
+                  >
+                    <span>{qa.icon} {qa.label}</span>
+                  </button>
+                ))}
               </div>
             </div>
           )}
