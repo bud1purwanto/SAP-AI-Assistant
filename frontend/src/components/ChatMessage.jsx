@@ -672,7 +672,7 @@ const ChatMessage = ({
               </p>
             </div>
           ) : (
-          <div className="relative group/userbubble px-4 sm:px-5 py-3 sm:py-3.5 rounded-3xl rounded-tr-sm text-[14px] sm:text-[14.5px] leading-relaxed bg-gradient-to-tr from-indigo-600 via-blue-600 to-indigo-500 text-white shadow-md shadow-indigo-500/15 border border-indigo-400/20 selection:bg-white/20 select-text break-words [overflow-wrap:anywhere] max-w-full overflow-hidden">
+          <div className="relative group/userbubble px-4 sm:px-5 py-3 sm:py-3.5 rounded-3xl rounded-tr-sm text-[14px] sm:text-[14.5px] leading-relaxed bg-gradient-to-tr from-indigo-600 via-blue-600 to-indigo-500 dark:bg-none dark:bg-[#262932] text-white dark:text-[#f1f3f7] shadow-md shadow-indigo-500/15 dark:shadow-none border border-indigo-400/20 dark:border-white/10 selection:bg-white/20 select-text break-words [overflow-wrap:anywhere] max-w-full overflow-hidden">
             <p className="whitespace-pre-wrap font-normal select-text break-words [overflow-wrap:anywhere] max-w-full">{message.content}</p>
           </div>
           )}
@@ -690,7 +690,7 @@ const ChatMessage = ({
     <div className={`flex items-start gap-2.5 sm:gap-3.5 my-4 sm:my-5 group max-w-full overflow-hidden ${isStreaming ? 'animate-fadeIn transition-all duration-300' : ''}`}>
       {/* Ref 1: Friendly Robot Avatar Container */}
       <div className="relative mt-1 shrink-0">
-        <div className="w-8 h-8 rounded-xl bg-white dark:bg-slate-800 border border-blue-200/80 dark:border-slate-700 shadow-xs flex flex-col items-center justify-center relative">
+        <div className="w-8 h-8 rounded-xl bg-white dark:bg-surface-raised border border-blue-200/80 dark:border-line shadow-xs flex flex-col items-center justify-center relative">
           <div className="absolute -left-1 top-2.5 w-1 h-3 rounded-full bg-blue-500" />
           <div className="absolute -right-1 top-2.5 w-1 h-3 rounded-full bg-blue-500" />
           <div className="w-5 h-3.5 bg-slate-900 rounded-md flex items-center justify-center gap-0.5 shadow-inner">

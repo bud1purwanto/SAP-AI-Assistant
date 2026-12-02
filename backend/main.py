@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import secrets
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -1402,7 +1403,14 @@ def _subjek_riwayat(user: dict) -> str:
 
 @app.get("/api/sessions")
 async def get_sessions_endpoint(user: dict = Depends(get_current_user)):
-    return get_chat_sessions(_subjek_riwayat(user), username=user.get("username"))
+    sessions = get_chat_sessions(_subjek_riwayat(user), username=user.get("username")) or []
+    now = time.time()
+    for sess in sessions:
+        sid = sess.get("session_id") or sess.get("id")
+        job = _active_chat_jobs.get(sid) if sid else None
+        is_running = bool(job and job.get("running") and (now - float(job.get("started_at") or 0) <= 600))
+        sess["is_running"] = is_running
+    return sessions
 
 
 @app.post("/api/sessions")
@@ -3179,6 +3187,35 @@ def _guest_client_key(request: Request) -> str:
     return _client_ip(request)
 
 
+# Registry in-memory untuk melacak proses chat yang sedang berjalan di background.
+# Memungkinkan frontend (saat pindah tab, minimize HP, atau membuka ulang tab)
+# mengecek progres real-time dan mengambil jawaban final tanpa membatalkan proses.
+_active_chat_jobs: dict[str, dict] = {}
+
+
+@app.get("/api/sessions/{session_id}/status")
+async def get_session_status_endpoint(
+    session_id: str,
+    user: dict = Depends(get_current_user),
+):
+    """Cek apakah sesi chat sedang memproses jawaban AI di background."""
+    oidc_sub = _subjek_riwayat(user)
+    if not oidc_sub or not session_belongs_to(session_id, oidc_sub):
+        raise HTTPException(status_code=404, detail="Sesi percakapan tidak ditemukan.")
+    job = _active_chat_jobs.get(session_id)
+    if job and job.get("running"):
+        # Pengaman agar job yatim > 10 menit tidak dianggap berjalan selamanya
+        if time.time() - float(job.get("started_at") or 0) > 600:
+            _active_chat_jobs.pop(session_id, None)
+            return {"session_id": session_id, "running": False, "progress": None}
+        return {
+            "session_id": session_id,
+            "running": True,
+            "progress": job.get("progress"),
+        }
+    return {"session_id": session_id, "running": False, "progress": None}
+
+
 @app.post("/api/chat/stream")
 async def chat_stream_endpoint(
     request: Request,
@@ -3206,12 +3243,28 @@ async def chat_stream_endpoint(
     if dashboard_username:
         set_dashboard_username(dashboard_username)
     queue: asyncio.Queue = asyncio.Queue()
+    tracked_session_id: list[Optional[str]] = [chat_req.session_id]
+
+    async def on_session(session_info: dict):
+        sid = session_info.get("session_id")
+        if sid:
+            tracked_session_id[0] = sid
+            _active_chat_jobs[sid] = {
+                "running": True,
+                "started_at": time.time(),
+                "progress": {"stage": "connecting", "label": "Connecting…" if chat_req.language == "en" else "Menghubungi asisten…", "step": 0, "max_steps": 15},
+            }
+        await queue.put({"type": "session", **session_info})
+
     async def on_progress(*args, **event):
         if args:
             keys = ["stage", "label", "step", "max_steps"]
             for i, arg in enumerate(args):
                 if i < len(keys):
                     event[keys[i]] = arg
+        sid = tracked_session_id[0]
+        if sid and sid in _active_chat_jobs:
+            _active_chat_jobs[sid]["progress"] = dict(event)
         await queue.put({"type": "progress", **event})
 
     async def on_token(text: str = "", reset: bool = False):
@@ -3233,7 +3286,12 @@ async def chat_stream_endpoint(
             set_dashboard_username(dashboard_username)
         try:
             response = await _run_chat(
-                request, chat_req, user, on_progress=on_progress, on_token=on_token
+                request,
+                chat_req,
+                user,
+                on_progress=on_progress,
+                on_token=on_token,
+                on_session=on_session,
             )
             await queue.put({"type": "result", "data": response.model_dump()})
         except HTTPException as e:
@@ -3242,18 +3300,28 @@ async def chat_stream_endpoint(
             logger.exception("Chat streaming gagal")
             await queue.put({"type": "error", "status": 500, "detail": "Terjadi kesalahan saat memproses permintaan."})
         finally:
+            sid = tracked_session_id[0]
+            if sid:
+                _active_chat_jobs.pop(sid, None)
             await queue.put(None)
 
     async def event_source():
         task = asyncio.create_task(run())
         try:
             while True:
-                event = await queue.get()
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=10.0)
+                except asyncio.TimeoutError:
+                    if task.done() and queue.empty():
+                        break
+                    # Kirim komentar SSE keepalive agar koneksi tidak diputus browser/proxy saat pindah tab
+                    yield ": keepalive\n\n"
+                    continue
                 if event is None:
                     break
                 yield f"data: {json.dumps(event)}\n\n"
         finally:
-            # Jika klien menutup koneksi (mis. browser di-minimize di HP / koneksi drop):
+            # Jika klien menutup koneksi (mis. browser di-minimize di HP / tab ditutup):
             # Jangan batalkan tugas jika pengguna terdaftar, agar proses agen AI
             # tetap selesai di latar belakang server dan jawabannya tersimpan ke database.
             # Batalkan hanya jika pengguna adalah tamu (guest) tanpa sesi tersimpan.
@@ -3347,6 +3415,7 @@ async def _run_chat(
     user: dict,
     on_progress=None,
     on_token=None,
+    on_session=None,
 ) -> ChatResponse:
     """Alur chat yang dipakai bersama endpoint biasa dan endpoint streaming."""
     dashboard_token = (user or {}).get("dashboard_token") or get_dashboard_access_token()
@@ -3421,6 +3490,7 @@ async def _run_chat(
         if active_session_id and not session_belongs_to(active_session_id, oidc_sub):
             raise HTTPException(status_code=404, detail="Sesi percakapan tidak ditemukan.")
 
+        initial_title = None
         if not active_session_id:
             from database import _bersihkan_judul_awal
             initial_title = _bersihkan_judul_awal(chat_req.message)
@@ -3451,6 +3521,15 @@ async def _run_chat(
             user_message_id = add_chat_message(
                 active_session_id, "user", chat_req.message, attachments=attachments_str
             )
+            if on_session:
+                try:
+                    await on_session({
+                        "session_id": active_session_id,
+                        "title": initial_title,
+                        "user_message_id": user_message_id,
+                    })
+                except Exception:
+                    pass
 
     # Sumber riwayat percakapan.
     #

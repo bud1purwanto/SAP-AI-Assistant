@@ -27,11 +27,10 @@ function systemTheme() {
 export function readStoredTheme() {
   try {
     const saved = localStorage.getItem(THEME_KEY);
-    if (!isValid(saved)) return null;
-    if (saved === 'dark' || localStorage.getItem(THEME_EXPLICIT_KEY) === '1') return saved;
-    return null;
+    if (saved === 'dark') return 'dark';
+    return 'light';
   } catch {
-    return null;
+    return 'light';
   }
 }
 
@@ -41,59 +40,52 @@ export function resolveTheme(theme) {
 }
 
 /**
- * Menerapkan tema ke <html>.
- * Meta color-scheme ikut disesuaikan agar browser seperti Samsung Internet tidak
- * menggelapkan paksa tampilan terang ("only light"), dan memakai tema gelap aplikasi sendiri.
+ * Menerapkan tema ke <html> & <body>.
+ * Meta color-scheme & supported-color-schemes disetel ke "only light" pada Light Mode
+ * agar Samsung Internet Browser tidak memaksa Auto-Dark ketika HP dalam mode gelap.
  */
 export function applyTheme(theme) {
   const root = document.documentElement;
   const target = resolveTheme(theme);
+  const schemeVal = target === 'dark' ? 'dark' : 'only light';
+
   root.setAttribute('data-theme', target);
   root.classList.toggle('dark', target === 'dark');
-  root.style.colorScheme = target === 'dark' ? 'dark' : 'only light';
+  root.style.colorScheme = schemeVal;
+  if (document.body) {
+    document.body.style.colorScheme = schemeVal;
+  }
 
   try {
     const metaTheme = document.getElementById('meta-theme-color') || document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', target === 'dark' ? '#09090b' : '#f8fafc');
+      metaTheme.setAttribute('content', target === 'dark' ? '#16171a' : '#f8fafc');
     }
     const metaScheme = document.querySelector('meta[name="color-scheme"]');
     if (metaScheme) {
-      metaScheme.setAttribute('content', target === 'dark' ? 'dark' : 'only light');
+      metaScheme.setAttribute('content', schemeVal);
+    }
+    const metaSupported = document.querySelector('meta[name="supported-color-schemes"]');
+    if (metaSupported) {
+      metaSupported.setAttribute('content', schemeVal);
     }
   } catch {}
 }
 
 /**
  * Sumber kebenaran tunggal untuk tema (Dark & Light).
- * Selama pengguna belum memilih, tema mengikuti preferensi sistem/browser.
+ * Default selalu Light Mode agar tidak dibajak oleh Dark Mode OS HP (terutama Samsung Internet).
  */
 export function useTheme() {
-  const [chosen, setChosen] = useState(readStoredTheme);
-  const [system, setSystem] = useState(systemTheme);
-  const theme = chosen || system;
+  const [theme, setThemeState] = useState(readStoredTheme);
 
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
 
-  useEffect(() => {
-    if (chosen) return undefined;
-    let media;
-    try {
-      media = window.matchMedia && window.matchMedia(DARK_QUERY);
-    } catch {
-      return undefined;
-    }
-    if (!media) return undefined;
-    const onChange = (e) => setSystem(e.matches ? 'dark' : 'light');
-    media.addEventListener?.('change', onChange);
-    return () => media.removeEventListener?.('change', onChange);
-  }, [chosen]);
-
   const choose = useCallback((next) => {
     const value = isValid(next) ? next : 'light';
-    setChosen(value);
+    setThemeState(value);
     try {
       localStorage.setItem(THEME_KEY, value);
       localStorage.setItem(THEME_EXPLICIT_KEY, '1');

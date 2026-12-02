@@ -193,6 +193,7 @@ export const api = {
     apiFetch(`/api/messages/${messageId}`, { method: 'DELETE' }),
   deleteSession: (id) => apiFetch(`/api/sessions/${id}`, { method: 'DELETE' }),
   sessionMessages: (id) => apiFetch(`/api/sessions/${id}/messages`),
+  sessionStatus: (id) => apiFetch(`/api/sessions/${id}/status`),
 
   mcpServers: () => apiFetch('/api/mcp/servers', { auth: false }),
   mcpAccessTargets: () => apiFetch('/api/mcp/access-requests/available', { auth: true }),
@@ -387,7 +388,7 @@ export async function fetchAttachmentBlob(uploadId) {
 /**
  * Kirim pesan chat sambil menerima progres pengerjaannya.
  */
-export async function chatWithProgress(payload, { onProgress, onToken, signal } = {}) {
+export async function chatWithProgress(payload, { onProgress, onToken, onSession, onHeartbeat, signal } = {}) {
   const isEn = getActiveLanguage() === 'en';
   let res;
   try {
@@ -460,6 +461,10 @@ export async function chatWithProgress(payload, { onProgress, onToken, signal } 
     buffer = chunks.pop() || '';
 
     for (const chunk of chunks) {
+      if (chunk.trim().startsWith(':')) {
+        onHeartbeat?.();
+        continue;
+      }
       const line = chunk.split('\n').find((l) => l.startsWith('data: '));
       if (!line) continue;
 
@@ -470,7 +475,8 @@ export async function chatWithProgress(payload, { onProgress, onToken, signal } 
         continue;
       }
 
-      if (event.type === 'progress') onProgress?.(event);
+      if (event.type === 'session') onSession?.(event);
+      else if (event.type === 'progress') onProgress?.(event);
       else if (event.type === 'token') onToken?.(event.text);
       else if (event.type === 'token_reset') onToken?.(null);
       else if (event.type === 'result') result = event.data;

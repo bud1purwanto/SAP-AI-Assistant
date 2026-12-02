@@ -86,77 +86,48 @@
   --success:           #059669;
 }
 
-/* --- Tema gelap --- */
+/* --- Tema gelap (Charcoal Warm Minimalist — Gaya Claude / ChatGPT) --- */
 [data-theme="dark"],
 :root.dark {
   color-scheme: dark;
   forced-color-adjust: none;
 
-  --surface:           #09090b;
-  --surface-raised:    #18181b;
-  --surface-sunken:    #131316;
-  --surface-hover:     #27272a;
+  --surface:           #16171a;
+  --surface-raised:    #1e2025;
+  --surface-sunken:    #111215;
+  --surface-hover:     #262930;
 
-  --line:              #27272a;
-  --line-strong:       #3f3f46;
+  --line:              rgba(255, 255, 255, 0.08);
+  --line-strong:       rgba(255, 255, 255, 0.14);
 
-  --content:           #fafafa;
-  --content-secondary: #d4d4d8;
-  --content-muted:     #a1a1aa;
-  --content-subtle:    #71717a;
+  --content:           #eceef2;
+  --content-secondary: #c5c9d3;
+  --content-muted:     #8b919f;
+  --content-subtle:    #686e7c;
 
-  --accent:            #3b82f6;
-  --accent-hover:      #60a5fa;
+  --accent:            #4f83f1;
+  --accent-hover:      #6b99f7;
   --accent-fg:         #ffffff;
-  --accent-soft:       #1e293b;
-  --accent-soft-fg:    #93c5fd;
+  --accent-soft:       rgba(79, 131, 241, 0.14);
+  --accent-soft-fg:    #93b7ff;
 
   --danger:            #fb7185;
-  --danger-soft:       #4c0519;
+  --danger-soft:       rgba(225, 29, 72, 0.16);
   --warning:           #fbbf24;
-  --warning-soft:      #451a03;
-  --abap-keyword:      #569cd6;
-  --abap-comment:      #6a9955;
-  --abap-string:       #ce9178;
-  --abap-number:       #b5cea8;
+  --warning-soft:      rgba(217, 119, 6, 0.16);
+  --abap-keyword:      #6cb6ff;
+  --abap-comment:      #7ee787;
+  --abap-string:       #d2a8ff;
+  --abap-number:       #a5d6ff;
   --success:           #34d399;
 }
 
-/* --- Mode "system": ikuti preferensi sistem operasi ---
-   Berlaku hanya ketika user belum memilih tema secara eksplisit. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]):not([data-theme="dark"]) {
-    color-scheme: dark;
-
-    --surface:           #09090b;
-    --surface-raised:    #18181b;
-    --surface-sunken:    #131316;
-    --surface-hover:     #27272a;
-
-    --line:              #27272a;
-    --line-strong:       #3f3f46;
-
-    --content:           #fafafa;
-    --content-secondary: #d4d4d8;
-    --content-muted:     #a1a1aa;
-    --content-subtle:    #71717a;
-
-    --accent:            #3b82f6;
-    --accent-hover:      #60a5fa;
-    --accent-fg:         #ffffff;
-    --accent-soft:       #1e293b;
-    --accent-soft-fg:    #93c5fd;
-
-    --danger:            #fb7185;
-    --danger-soft:       #4c0519;
-    --warning:           #fbbf24;
-    --warning-soft:      #451a03;
-    --abap-keyword:      #569cd6;
-    --abap-comment:      #6a9955;
-    --abap-string:       #ce9178;
-    --abap-number:       #b5cea8;
-    --success:           #34d399;
-  }
+/* Proteksi tambahan untuk Samsung Internet: pastikan elemen body juga terkunci
+   ke "only light" saat Light Mode aktif agar tidak kena Auto-Dark paksa. */
+[data-theme="light"],
+[data-theme="light"] body {
+  color-scheme: only light;
+  forced-color-adjust: none;
 }
 
 /* ==========================================================================

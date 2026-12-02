@@ -131,10 +131,41 @@ const ChatLayout = () => {
   const abortControllersRef = useRef({});
   const isStreamActiveRef = useRef({});
   const lastStreamActivityRef = useRef({});
+  const recoveringSessionsRef = useRef({});
+  const recoverBackgroundRef = useRef(null);
 
   const [sessions, setSessions] = useState([]);
-  const [currentSessionId, setCurrentSessionId] = useState(null);
+  const [currentSessionId, setCurrentSessionId] = useState(() => {
+    try {
+      const urlSid = new URLSearchParams(window.location.search).get('c');
+      if (urlSid) return urlSid;
+      return sessionStorage.getItem('sap_assistant_active_session') || null;
+    } catch {
+      return null;
+    }
+  });
+  const currentSessionIdRef = useRef(currentSessionId);
+  const [loadingSessionId, setLoadingSessionId] = useState(null);
   const [isSessionsLoading, setIsSessionsLoading] = useState(false);
+
+  // Sinkronkan currentSessionId ke ref, sessionStorage, dan URL (?c=...) agar Refresh (F5) tidak kehilangan chat aktif
+  useEffect(() => {
+    currentSessionIdRef.current = currentSessionId;
+    try {
+      if (currentSessionId) {
+        sessionStorage.setItem('sap_assistant_active_session', currentSessionId);
+      } else {
+        sessionStorage.removeItem('sap_assistant_active_session');
+      }
+      const url = new URL(window.location.href);
+      if (currentSessionId) {
+        url.searchParams.set('c', currentSessionId);
+      } else {
+        url.searchParams.delete('c');
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {}
+  }, [currentSessionId]);
   const [error, setError] = useState(null);
   const [editingSessionId, setEditingSessionId] = useState(null);
   const [editingTitle, setEditingTitle] = useState('');
@@ -928,14 +959,24 @@ const ChatLayout = () => {
     }
   };
 
-  const loadSession = useCallback(async (sessionId) => {
+  const loadSession = useCallback(async (sessionId, { forceRefresh = false } = {}) => {
     if (!sessionId) return;
     setCurrentSessionId(sessionId);
     setActiveTab('chat');
     setIsSidebarOpen(false);
     setError(null);
 
-    // Jika sudah ada pesan di cache dan sedang loading, tetap pertahankan tampilan pesan
+    // Jika sesi ini sudah aktif streaming/recovering di tab ini dan pesannya sudah ada di cache,
+    // langsung pindah tanpa re-fetch ke server agar tidak kedip atau load ulang!
+    const hasCachedMessages = Array.isArray(messagesMap[sessionId]) && messagesMap[sessionId].length > 0;
+    if (!forceRefresh && hasCachedMessages && (isStreamActiveRef.current[sessionId] || recoveringSessionsRef.current[sessionId])) {
+      return;
+    }
+
+    if (!hasCachedMessages) {
+      setLoadingSessionId(sessionId);
+    }
+
     try {
       const data = await api.sessionMessages(sessionId);
       const formatted = !data || data.length === 0
@@ -953,18 +994,31 @@ const ChatLayout = () => {
           }));
 
       setMessagesMap((prev) => {
-        // Jika sedang loading di session ini dan ada pesan user baru yang belum tersimpan ke db
         const existing = prev[sessionId] || [];
-        const isSessLoading = sessionLoadingMap[sessionId];
+        const isSessLoading = Boolean(sessionLoadingMap[sessionId] || isStreamActiveRef.current[sessionId]);
         if (isSessLoading && existing.length > formatted.length) {
           return prev;
         }
         return { ...prev, [sessionId]: formatted };
       });
+
+      // Seperti ChatGPT/Gemini: bila user membuka sesi (atau baru refresh / membuka ulang tab)
+      // dan server masih memproses jawaban di background, langsung tampilkan progress live & tunggu hasil!
+      if (!isGuest && !isStreamActiveRef.current[sessionId]) {
+        api.sessionStatus(sessionId)
+          .then((st) => {
+            if (st?.running) {
+              recoverBackgroundRef.current?.(sessionId);
+            }
+          })
+          .catch(() => {});
+      }
     } catch (err) {
-      setError({ message: err.message, retry: () => loadSession(sessionId) });
+      setError({ message: err.message, retry: () => loadSession(sessionId, { forceRefresh: true }) });
+    } finally {
+      setLoadingSessionId((prev) => (prev === sessionId ? null : prev));
     }
-  }, [user?.username, sessionLoadingMap]);
+  }, [user?.username, isGuest, sessionLoadingMap, messagesMap]);
 
   const fetchSessions = useCallback(async (keepCurrentId = false, silent = false) => {
     if (isGuest) {
@@ -980,9 +1034,22 @@ const ChatLayout = () => {
     if (!silent) setIsSessionsLoading(true);
     try {
       const data = await api.listSessions();
-      setSessions(data || []);
-      if (keepCurrentId && currentSessionId) {
-        const exists = data?.some((s) => (s.session_id || s.id) === currentSessionId);
+      const list = Array.isArray(data) ? data : [];
+      setSessions(list);
+
+      // Tandai di sidebar sesi mana saja yang sedang berjalan di background server (mis. setelah F5 refresh)
+      const runningIds = list.filter((s) => s.is_running).map((s) => s.session_id || s.id).filter(Boolean);
+      if (runningIds.length > 0) {
+        setSessionLoadingMap((prev) => {
+          const next = { ...prev };
+          runningIds.forEach((rid) => { next[rid] = true; });
+          return next;
+        });
+      }
+
+      const activeSid = currentSessionIdRef.current;
+      if (keepCurrentId && activeSid) {
+        const exists = list.some((s) => (s.session_id || s.id) === activeSid);
         if (!exists) {
           setCurrentSessionId(null);
           setMessagesMap((prev) => ({
@@ -991,11 +1058,24 @@ const ChatLayout = () => {
           }));
         }
       } else if (!keepCurrentId) {
-        // Saat pertama kali login atau refresh, selalu tampilkan New Chat bersih
-        setCurrentSessionId(null);
-        setMessagesMap({
-          [DRAFT_SESSION_KEY]: [],
-        });
+        // Saat refresh (F5): pulihkan sesi terakhir yang sedang dibuka dari URL/sessionStorage
+        // agar proses background tetap terlihat berjalan dan tidak hilang!
+        let restoredSid = activeSid;
+        try {
+          restoredSid = restoredSid
+            || new URLSearchParams(window.location.search).get('c')
+            || sessionStorage.getItem('sap_assistant_active_session');
+        } catch {}
+
+        const validRestored = restoredSid && list.some((s) => (s.session_id || s.id) === restoredSid);
+        if (validRestored) {
+          loadSession(restoredSid, { forceRefresh: true });
+        } else {
+          setCurrentSessionId(null);
+          setMessagesMap({
+            [DRAFT_SESSION_KEY]: [],
+          });
+        }
       }
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 401)) {
@@ -1007,12 +1087,15 @@ const ChatLayout = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isGuest, currentSessionId]);
 
-  const recoverBackgroundMessage = useCallback(async (sessionId, maxAttempts = 15) => {
+  const recoverBackgroundMessage = useCallback(async (sessionId, maxAttempts = 120) => {
     if (!sessionId || isGuest) return false;
+    if (recoveringSessionsRef.current[sessionId]) return false;
+    recoveringSessionsRef.current[sessionId] = true;
+
     setSessionLoadingMap((prev) => ({ ...prev, [sessionId]: true }));
     setSessionProgressMap((prev) => ({
       ...prev,
-      [sessionId]: {
+      [sessionId]: prev[sessionId] || {
         stage: 'reconnecting',
         label: language === 'en' ? 'Resuming response…' : 'Melanjutkan jawaban…',
         step: 0,
@@ -1022,43 +1105,86 @@ const ChatLayout = () => {
 
     try {
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        // Jika stream SSE langsung ternyata masih hidup dan aktif menerima data, serahkan ke SSE
+        if (
+          isStreamActiveRef.current[sessionId] &&
+          Date.now() - (lastStreamActivityRef.current[sessionId] || 0) < 18000
+        ) {
+          return true;
+        }
+
+        let jobStatus = null;
         try {
-          const data = await api.sessionMessages(sessionId);
-          if (Array.isArray(data) && data.length > 0) {
-            const lastMsg = data[data.length - 1];
-            if (lastMsg.role === 'ai' || lastMsg.role === 'assistant') {
-              const formatted = data.map((m) => ({
-                id: m.id,
-                role: m.role === 'user' ? 'user' : 'assistant',
-                content: m.content,
-                sources: parseJsonList(m.sources),
-                artifacts: parseJsonList(m.artifacts),
-                attachments: parseJsonList(m.attachments),
-                feedback: m.feedback || null,
-                created_at: m.created_at,
-              }));
-              setMessagesMap((prev) => ({ ...prev, [sessionId]: formatted }));
-              setSessionErrorMap((prev) => ({ ...prev, [sessionId]: null }));
-              resetStream(sessionId);
-              fetchSessions(true, true);
-              keepaliveManager.notifyWhenHidden({
-                title: 'Enterprise AI Assistant',
-                body: language === 'en' ? 'AI response is ready.' : 'Jawaban AI telah selesai.',
-              });
-              return true;
+          jobStatus = await api.sessionStatus(sessionId);
+          if (jobStatus?.running) {
+            setSessionLoadingMap((prev) => ({ ...prev, [sessionId]: true }));
+            if (jobStatus.progress) {
+              setSessionProgressMap((prev) => ({ ...prev, [sessionId]: jobStatus.progress }));
+              recordProgressCheckpoint(sessionId, jobStatus.progress);
             }
           }
-        } catch (e) {
-          console.warn('Gagal memulihkan pesan background:', e);
+        } catch {
+          jobStatus = null;
         }
+
+        // Jika server sudah selesai (atau status tidak tersedia), cek apakah jawaban AI sudah masuk DB
+        if (!jobStatus || !jobStatus.running) {
+          try {
+            const data = await api.sessionMessages(sessionId);
+            if (Array.isArray(data) && data.length > 0) {
+              const lastMsg = data[data.length - 1];
+              if (lastMsg.role === 'ai' || lastMsg.role === 'assistant') {
+                const finalizedSteps = recordProgressCheckpoint(sessionId, { stage: 'done' })
+                  .filter((s) => s && s.stage !== 'done');
+                const formatted = data.map((m, idx) => ({
+                  id: m.id,
+                  role: m.role === 'user' ? 'user' : 'assistant',
+                  content: m.content,
+                  sources: parseJsonList(m.sources),
+                  artifacts: parseJsonList(m.artifacts),
+                  attachments: parseJsonList(m.attachments),
+                  usage: parseJsonObject(m.usage),
+                  feedback: m.feedback || null,
+                  created_at: m.created_at,
+                  ...(idx === data.length - 1 && finalizedSteps.length > 0 ? { processSteps: finalizedSteps } : {}),
+                }));
+                setMessagesMap((prev) => ({ ...prev, [sessionId]: formatted }));
+                setSessionErrorMap((prev) => ({ ...prev, [sessionId]: null }));
+                resetStream(sessionId);
+                fetchSessions(true, true);
+                keepaliveManager.notifyWhenHidden({
+                  title: 'Enterprise AI Assistant',
+                  body: language === 'en' ? 'AI response is ready.' : 'Jawaban AI telah selesai.',
+                });
+                return true;
+              }
+            }
+          } catch (e) {
+            console.warn('Gagal memulihkan pesan background:', e);
+          }
+
+          // Server melaporkan tidak sedang berjalan dan sudah dicek 2x tanpa jawaban baru -> hentikan polling
+          if (jobStatus && jobStatus.running === false && attempt >= 1) {
+            return false;
+          }
+        }
+
         await new Promise((resolve) => setTimeout(resolve, 2000));
       }
       return false;
     } finally {
-      setSessionLoadingMap((prev) => ({ ...prev, [sessionId]: false }));
-      setSessionProgressMap((prev) => ({ ...prev, [sessionId]: null }));
+      delete recoveringSessionsRef.current[sessionId];
+      // Jangan matikan indikator loading bila stream SSE aktif masih berjalan
+      if (!isStreamActiveRef.current[sessionId]) {
+        setSessionLoadingMap((prev) => ({ ...prev, [sessionId]: false }));
+        setSessionProgressMap((prev) => ({ ...prev, [sessionId]: null }));
+      }
     }
-  }, [isGuest, language, fetchSessions, resetStream]);
+  }, [isGuest, language, fetchSessions, resetStream, recordProgressCheckpoint]);
+
+  useEffect(() => {
+    recoverBackgroundRef.current = recoverBackgroundMessage;
+  }, [recoverBackgroundMessage]);
 
   const loadSuggestions = useCallback(async (force = false) => {
     setIsSuggestionsLoading(true);
@@ -1086,7 +1212,6 @@ const ChatLayout = () => {
 
   useEffect(() => {
     setSessions([]);
-    setCurrentSessionId(null);
     setMessagesMap({ [DRAFT_SESSION_KEY]: [] });
     setSessionLoadingMap({});
     setSessionProgressMap({});
@@ -1149,25 +1274,40 @@ const ChatLayout = () => {
     };
   }, [resetToHome]);
 
-  // Sinkronkan kembali percakapan saat aplikasi dibuka kembali dari background/minimize di HP
+  // Sinkronkan kembali percakapan saat kembali dari tab lain atau background/minimize di HP
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && !isGuest && currentSessionId) {
-        if (sessionLoadingMap[currentSessionId]) {
-          // Jika stream masih aktif berjalan (misal hanya pindah tab beberapa saat di desktop/HP),
-          // biarkan proses streaming melanjutkan secara alami tanpa menginterupsi atau memicu reconnecting.
-          const isAlive = isStreamActiveRef.current[currentSessionId];
-          const lastActivity = lastStreamActivityRef.current[currentSessionId] || 0;
-          if (isAlive && Date.now() - lastActivity < 20000) {
-            return;
-          }
-          recoverBackgroundMessage(currentSessionId, 8);
-        }
+      if (document.visibilityState !== 'visible' || isGuest || !currentSessionId) return;
+
+      // Jika stream SSE masih hidup dan menerima heartbeat/event dalam 25 detik terakhir, biarkan lanjut alami
+      const isAlive = isStreamActiveRef.current[currentSessionId];
+      const lastActivity = lastStreamActivityRef.current[currentSessionId] || 0;
+      if (isAlive && Date.now() - lastActivity < 25000) {
+        return;
       }
+
+      // Cek ke backend apakah proses masih jalan di background atau sudah selesai saat tab ditutup/dipindah
+      api.sessionStatus(currentSessionId)
+        .then((st) => {
+          if (st?.running || sessionLoadingMap[currentSessionId]) {
+            recoverBackgroundMessage(currentSessionId);
+          } else {
+            const cachedMsgs = messagesMap[currentSessionId] || [];
+            const lastCached = cachedMsgs[cachedMsgs.length - 1];
+            if (lastCached && lastCached.role === 'user') {
+              recoverBackgroundMessage(currentSessionId, 3);
+            }
+          }
+        })
+        .catch(() => {
+          if (sessionLoadingMap[currentSessionId]) {
+            recoverBackgroundMessage(currentSessionId);
+          }
+        });
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [isGuest, currentSessionId, sessionLoadingMap, recoverBackgroundMessage]);
+  }, [isGuest, currentSessionId, sessionLoadingMap, messagesMap, recoverBackgroundMessage]);
 
   const createNewSession = () => {
     setError(null);
@@ -1388,6 +1528,8 @@ const ChatLayout = () => {
     keepaliveManager.startKeepalive().catch(() => {});
 
     let finalSessionId = null;
+    let activeKey = targetKey;
+    let liveSessionId = targetSessionId;
     const requestedSapTarget = connectorConfig.sapTarget || (activeServer.startsWith('sap:') ? activeServer.slice(4) : '');
     try {
       const history = prevMessages
@@ -1453,30 +1595,76 @@ const ChatLayout = () => {
         },
         {
           signal: controller.signal,
+          onHeartbeat: () => {
+            lastStreamActivityRef.current[activeKey] = Date.now();
+          },
+          onSession: (info) => {
+            const newSid = info?.session_id;
+            if (!newSid) return;
+            liveSessionId = newSid;
+            finalSessionId = newSid;
+            if (newSid !== activeKey) {
+              const oldKey = activeKey;
+              activeKey = newSid;
+              // Migrasikan seluruh state aktif dari draft ke session_id asli agar pindah tab/refresh langsung kenal sesi ini
+              isStreamActiveRef.current[newSid] = true;
+              lastStreamActivityRef.current[newSid] = Date.now();
+              abortControllersRef.current[newSid] = controller;
+              if (sessionStepsRef.current[oldKey]) {
+                sessionStepsRef.current[newSid] = sessionStepsRef.current[oldKey];
+              }
+              setMessagesMap((prev) => {
+                const moved = prev[oldKey] || outgoing;
+                const next = { ...prev, [newSid]: moved };
+                if (oldKey === DRAFT_SESSION_KEY) delete next[DRAFT_SESSION_KEY];
+                return next;
+              });
+              setSessionLoadingMap((prev) => ({
+                ...prev,
+                [newSid]: true,
+                ...(oldKey === DRAFT_SESSION_KEY ? { [DRAFT_SESSION_KEY]: false } : {}),
+              }));
+              setSessionProgressMap((prev) => ({
+                ...prev,
+                [newSid]: prev[oldKey] || prev[newSid],
+                ...(oldKey === DRAFT_SESSION_KEY ? { [DRAFT_SESSION_KEY]: null } : {}),
+              }));
+              setSessionStepsMap((prev) => ({
+                ...prev,
+                [newSid]: prev[oldKey] || prev[newSid] || [],
+                ...(oldKey === DRAFT_SESSION_KEY ? { [DRAFT_SESSION_KEY]: [] } : {}),
+              }));
+              // Hanya pindah ke sesi baru bila pengguna masih berada di layar Draft (tidak sedang membuka chat lain)
+              if (!currentSessionIdRef.current || currentSessionIdRef.current === oldKey) {
+                setCurrentSessionId(newSid);
+              }
+              if (!isGuest) fetchSessions(true, true);
+            }
+          },
           onProgress: (event) => {
-            lastStreamActivityRef.current[targetKey] = Date.now();
-            setSessionProgressMap((prev) => ({ ...prev, [targetKey]: event }));
-            recordProgressCheckpoint(targetKey, event);
+            lastStreamActivityRef.current[activeKey] = Date.now();
+            setSessionProgressMap((prev) => ({ ...prev, [activeKey]: event }));
+            recordProgressCheckpoint(activeKey, event);
           },
           onToken: (chunk) => {
             // Tampilkan token segera. Nilai null adalah token_reset dari
             // backend ketika draft berubah menjadi panggilan tool.
-            lastStreamActivityRef.current[targetKey] = Date.now();
-            appendToken(targetKey, chunk);
+            lastStreamActivityRef.current[activeKey] = Date.now();
+            appendToken(activeKey, chunk);
           },
         },
       );
 
       setSessionProgressMap((prev) => ({
         ...prev,
-        [targetKey]: { ...prev[targetKey], stage: 'done', label: isEn ? 'Completed' : 'Selesai' },
+        [activeKey]: { ...prev[activeKey], stage: 'done', label: isEn ? 'Completed' : 'Selesai' },
       }));
-      const finalizedSteps = recordProgressCheckpoint(targetKey, { stage: 'done' })
+      const finalizedSteps = recordProgressCheckpoint(activeKey, { stage: 'done' })
         .filter((s) => s && s.stage !== 'done');
       if (controller.signal.aborted) return;
       // Sinkronkan potongan terakhir dengan hasil final tanpa menunggu animasi
       // progress mencapai 100 persen.
-      await flushAndFinish(targetKey, data.reply);
+      await flushAndFinish(activeKey, data.reply);
 
       const assistantMsg = {
         id: data.message_id,
@@ -1534,7 +1722,7 @@ const ChatLayout = () => {
         return { ...prev, [targetKey]: updated };
       });
 
-      if (data.session_id && !targetSessionId) {
+      if (data.session_id && !targetSessionId && (!currentSessionIdRef.current || currentSessionIdRef.current === data.session_id)) {
         setCurrentSessionId(data.session_id);
       }
       if (data.session_title && (data.session_id || targetSessionId)) {
@@ -1592,10 +1780,11 @@ const ChatLayout = () => {
         return;
       }
 
-      // Bila koneksi benar-benar terputus/offline (status 0),
-      // periksa apakah server tetap menyelesaikan respon di background dan simpan ke database.
-      if (!isGuest && targetSessionId && (err?.status === 0 || !err?.status)) {
-        const recovered = await recoverBackgroundMessage(targetSessionId);
+      // Bila koneksi terputus / terhenti saat pindah tab atau HP di-minimize,
+      // pulihkan proses background dari server (baik sesi lama maupun chat baru yang sudah dapat session_id)
+      const recoverId = liveSessionId || finalSessionId || targetSessionId;
+      if (!isGuest && recoverId && (err?.status === 0 || !err?.status || err?.status >= 500)) {
+        const recovered = await recoverBackgroundMessage(recoverId);
         if (recovered) return;
       }
 
@@ -1762,7 +1951,7 @@ const ChatLayout = () => {
 
       {/* ================= SIDEBAR ================= */}
       <aside
-        className={`fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-surface-raised/95 backdrop-blur-xl border-r border-line
+        className={`fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-surface-raised/95 dark:bg-surface-sunken/95 backdrop-blur-xl border-r border-line
           flex flex-col z-40 shrink-0 transition-transform duration-200 pt-safe overflow-y-auto
           ${compactLandscape ? '' : 'md:static'}
           ${isAdminOpen ? 'hidden md:hidden pointer-events-none' : ''}
@@ -1810,7 +1999,7 @@ const ChatLayout = () => {
           {/* New Chat Button matching mockup: Rounded-2xl vibrant sky blue button with pill (+) icon */}
           <button
             onClick={createNewSession}
-            className="w-full flex items-center justify-center gap-2.5 py-2.5 sm:py-3 px-4 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white rounded-2xl text-xs sm:text-sm font-bold shadow-md shadow-blue-500/25 hover:shadow-blue-500/40 border border-white/20 transition-all active:scale-[0.98] cursor-pointer group"
+            className="w-full flex items-center justify-center gap-2.5 py-2.5 sm:py-3 px-4 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 hover:from-blue-500 hover:to-sky-400 dark:bg-none dark:bg-[#23262e] dark:hover:bg-[#2b2f38] text-white dark:text-[#eceef2] rounded-2xl text-xs sm:text-sm font-bold shadow-md shadow-blue-500/25 hover:shadow-blue-500/40 dark:shadow-none border border-white/20 dark:border-white/10 transition-all active:scale-[0.98] cursor-pointer group"
           >
             <span className="w-5 h-5 rounded-full bg-white/25 group-hover:bg-white/35 flex items-center justify-center transition-colors shadow-2xs shrink-0">
               <Plus className="w-3 h-3 stroke-[2.5]" aria-hidden="true" />
@@ -2315,7 +2504,7 @@ const ChatLayout = () => {
 
         {activeTab !== 'dashboard' && (
         <header className="app-header pt-safe bg-transparent z-20 shrink-0 max-w-full">
-          <div className="app-header-row mx-2 mt-2 sm:mx-4 sm:mt-3 h-12 sm:h-14 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3 max-w-full relative rounded-full border border-blue-100/90 dark:border-indigo-900/70 bg-[#EAF3FF] dark:bg-slate-800/95 shadow-sm">
+          <div className="app-header-row mx-2 mt-2 sm:mx-4 sm:mt-3 h-12 sm:h-14 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3 max-w-full relative rounded-full border border-blue-100/90 dark:border-line bg-[#EAF3FF] dark:bg-surface-raised/90 dark:backdrop-blur-md shadow-sm dark:shadow-none">
             <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
               <button
                 onClick={() => setIsSidebarOpen(true)}
@@ -2338,7 +2527,7 @@ const ChatLayout = () => {
                       setIsServerDropdownOpen(opening);
                       if (opening && !isGuest) refreshMcpAccessTargets();
                     }}
-                    className={`w-full flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-full border text-xs sm:text-sm font-medium transition-all cursor-pointer bg-white/80 dark:bg-slate-900/80 hover:bg-white dark:hover:bg-slate-900 active:scale-[0.98] ${
+                    className={`w-full flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-full border text-xs sm:text-sm font-medium transition-all cursor-pointer bg-white/80 dark:bg-surface-sunken/90 hover:bg-white dark:hover:bg-surface-hover active:scale-[0.98] ${
                       isProductionTarget
                         ? 'border-danger/60 text-danger bg-danger-soft/20 shadow-xs shadow-danger/10'
                         : 'border-line text-content hover:border-line/80'
@@ -2901,7 +3090,14 @@ const ChatLayout = () => {
                   />
                 )}
 
-                {currentMessages.length === 0 && !isCurrentLoading && (
+                {loadingSessionId === activeSessionKey && currentMessages.length === 0 && !isCurrentLoading && (
+                  <div className="flex items-center justify-center py-12 text-xs text-content-muted gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-accent" aria-hidden="true" />
+                    <span>{t('common.loading')}</span>
+                  </div>
+                )}
+
+                {currentMessages.length === 0 && !isCurrentLoading && loadingSessionId !== activeSessionKey && (
                   <ChatStarterHero
                     user={user}
                     onSelectPrompt={(promptText) => handleSendMessage(promptText)}
