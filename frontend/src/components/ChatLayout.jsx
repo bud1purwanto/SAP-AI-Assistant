@@ -1050,7 +1050,8 @@ const ChatLayout = () => {
       const activeSid = currentSessionIdRef.current;
       if (keepCurrentId && activeSid) {
         const exists = list.some((s) => (s.session_id || s.id) === activeSid);
-        if (!exists) {
+        const isActiveInFlight = Boolean(isStreamActiveRef.current[activeSid] || recoveringSessionsRef.current[activeSid]);
+        if (!exists && !isActiveInFlight) {
           setCurrentSessionId(null);
           setMessagesMap((prev) => ({
             ...prev,
@@ -1120,6 +1121,11 @@ const ChatLayout = () => {
             setSessionLoadingMap((prev) => ({ ...prev, [sessionId]: true }));
             if (jobStatus.progress) {
               setSessionProgressMap((prev) => ({ ...prev, [sessionId]: jobStatus.progress }));
+            }
+            if (Array.isArray(jobStatus.steps) && jobStatus.steps.length > 0) {
+              sessionStepsRef.current[sessionId] = jobStatus.steps;
+              setSessionStepsMap((prev) => ({ ...prev, [sessionId]: jobStatus.steps }));
+            } else if (jobStatus.progress) {
               recordProgressCheckpoint(sessionId, jobStatus.progress);
             }
           }
@@ -1486,8 +1492,22 @@ const ChatLayout = () => {
         const newSess = await api.createSession(cleanInitialTitle);
         if (newSess?.session_id) {
           targetSessionId = newSess.session_id;
+          currentSessionIdRef.current = targetSessionId;
           setCurrentSessionId(targetSessionId);
-          fetchSessions(true, true);
+          const nowIso = new Date().toISOString();
+          setSessions((prev) => {
+            const filtered = prev.filter((s) => (s.session_id || s.id) !== targetSessionId);
+            return [
+              {
+                session_id: targetSessionId,
+                title: cleanInitialTitle,
+                created_at: nowIso,
+                updated_at: nowIso,
+                is_running: true,
+              },
+              ...filtered,
+            ];
+          });
         }
       } catch (err) {
         console.warn('Pre-create session failed, backend will auto-create session:', err);

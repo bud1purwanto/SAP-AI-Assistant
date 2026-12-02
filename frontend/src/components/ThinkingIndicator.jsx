@@ -300,7 +300,7 @@ export const ProcessCheckpointsSummary = ({ steps = [], defaultExpanded = false 
 const ThinkingIndicator = ({ progress, steps = [], onStop, onComplete }) => {
   const { t } = useLanguage();
   const targetPercent = computeTargetPercent(progress);
-  const [displayPercent, setDisplayPercent] = useState(1);
+  const [displayPercent, setDisplayPercent] = useState(() => targetPercent);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const mountTimeRef = useRef(Date.now());
 
@@ -323,7 +323,8 @@ const ThinkingIndicator = ({ progress, steps = [], onStop, onComplete }) => {
 
   const { Icon, context, isSpinning } = resolveContext(runningStep || progress, t);
   const activeLabel = resolveStepText(runningStep || progress, t, true);
-  const totalElapsedMs = Math.max(0, nowMs - mountTimeRef.current);
+  const firstStartedAt = checklistSteps.find((s) => s?.startedAt)?.startedAt || mountTimeRef.current;
+  const totalElapsedMs = Math.max(0, nowMs - firstStartedAt);
 
   const targetRef = useRef(targetPercent);
   const isDoneRef = useRef(progress?.stage === 'done');

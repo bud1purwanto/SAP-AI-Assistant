@@ -3193,6 +3193,148 @@ def _guest_client_key(request: Request) -> str:
 _active_chat_jobs: dict[str, dict] = {}
 
 
+def _update_job_steps(job: dict, event: dict) -> list[dict]:
+    """Perbarui daftar checklist checkpoint pada job aktif secara konsisten dengan frontend."""
+    now_ms = int(time.time() * 1000)
+
+    def _norm(val: Any) -> str:
+        return re.sub(r"[….]+$", "", str(val or "")).strip().lower()
+
+    prev_list = list(job.get("steps") or [])
+    stage = str(event.get("stage") or "")
+    incoming_label = str(event.get("label") or "").strip()
+    incoming_norm = _norm(incoming_label)
+    incoming_server = str(event.get("server") or "").strip().lower()
+    step_num = int(event.get("step") or 0)
+
+    if stage == "done":
+        finalized = []
+        for item in prev_list:
+            st = item.get("status")
+            if st == "running":
+                finalized.append({
+                    **item,
+                    "status": "done",
+                    "durationMs": max(100, now_ms - int(item.get("startedAt") or now_ms)),
+                })
+            elif st == "done":
+                finalized.append(item)
+        job["steps"] = finalized
+        return finalized
+
+    plan = event.get("plan")
+    if isinstance(plan, list) and plan:
+        completed_so_far = []
+        for item in prev_list:
+            st = item.get("status")
+            if st == "running":
+                completed_so_far.append({
+                    **item,
+                    "status": "done",
+                    "durationMs": max(100, now_ms - int(item.get("startedAt") or now_ms)),
+                })
+            elif st == "done":
+                completed_so_far.append(item)
+        planned_pending = [
+            {
+                "id": p.get("id") or f"srv-plan-{idx}",
+                "stage": p.get("stage") or "thinking",
+                "label": str(p.get("label") or "").strip(),
+                "server": str(p.get("server") or "").strip().lower(),
+                "startedAt": None,
+                "status": "pending",
+            }
+            for idx, p in enumerate(plan)
+            if isinstance(p, dict)
+        ]
+        working = completed_so_far + planned_pending
+    else:
+        working = [dict(item) for item in prev_list]
+
+    for curr in working:
+        if curr.get("status") == "running":
+            same_connecting = curr.get("stage") == "connecting" and stage == "connecting"
+            same_step = (
+                curr.get("stage") == stage
+                and str(curr.get("server") or "").lower() == incoming_server
+                and (_norm(curr.get("label")) == incoming_norm or not incoming_norm)
+            )
+            if same_connecting or same_step:
+                job["steps"] = working
+                return working
+            break
+
+    closed = []
+    for item in working:
+        if item.get("status") == "running":
+            closed.append({
+                **item,
+                "status": "done",
+                "durationMs": max(100, now_ms - int(item.get("startedAt") or now_ms)),
+            })
+        else:
+            closed.append(item)
+
+    match_idx = -1
+    if stage == "tool":
+        for idx, item in enumerate(closed):
+            if item.get("status") == "pending" and item.get("stage") == "tool":
+                srv = item.get("server") or ""
+                if (srv and srv == incoming_server) or not srv:
+                    match_idx = idx
+                    break
+    elif stage == "thinking":
+        for idx, item in enumerate(closed):
+            if item.get("status") == "pending" and item.get("stage") == "thinking":
+                lbl = _norm(item.get("label"))
+                if (
+                    lbl == incoming_norm
+                    or (step_num > 1 and ("formul" in lbl or "menyusun" in lbl))
+                ):
+                    match_idx = idx
+                    break
+        if match_idx == -1:
+            for idx, item in enumerate(closed):
+                if item.get("status") == "pending" and item.get("stage") == "thinking":
+                    match_idx = idx
+                    break
+    else:
+        for idx, item in enumerate(closed):
+            if item.get("status") == "pending" and item.get("stage") == stage:
+                match_idx = idx
+                break
+
+    if match_idx != -1:
+        target = closed[match_idx]
+        closed[match_idx] = {
+            **target,
+            "label": incoming_label or target.get("label", ""),
+            "server": incoming_server or target.get("server", ""),
+            "step": step_num,
+            "startedAt": now_ms,
+            "status": "running",
+        }
+        next_list = closed
+    else:
+        new_step = {
+            "id": f"srv-{now_ms}-{len(closed)}",
+            "stage": stage,
+            "label": incoming_label,
+            "server": incoming_server,
+            "step": step_num,
+            "startedAt": now_ms,
+            "status": "running",
+        }
+        first_pending = next((i for i, item in enumerate(closed) if item.get("status") == "pending"), -1)
+        if first_pending != -1:
+            next_list = closed[:first_pending] + [new_step] + closed[first_pending:]
+        else:
+            next_list = closed + [new_step]
+
+    job["steps"] = next_list
+    return next_list
+
+
 @app.get("/api/sessions/{session_id}/status")
 async def get_session_status_endpoint(
     session_id: str,
@@ -3207,13 +3349,14 @@ async def get_session_status_endpoint(
         # Pengaman agar job yatim > 10 menit tidak dianggap berjalan selamanya
         if time.time() - float(job.get("started_at") or 0) > 600:
             _active_chat_jobs.pop(session_id, None)
-            return {"session_id": session_id, "running": False, "progress": None}
+            return {"session_id": session_id, "running": False, "progress": None, "steps": []}
         return {
             "session_id": session_id,
             "running": True,
             "progress": job.get("progress"),
+            "steps": job.get("steps") or [],
         }
-    return {"session_id": session_id, "running": False, "progress": None}
+    return {"session_id": session_id, "running": False, "progress": None, "steps": []}
 
 
 @app.post("/api/chat/stream")
@@ -3249,10 +3392,21 @@ async def chat_stream_endpoint(
         sid = session_info.get("session_id")
         if sid:
             tracked_session_id[0] = sid
+            init_label = "Connecting…" if chat_req.language == "en" else "Menghubungi asisten…"
+            init_ts_ms = int(time.time() * 1000)
             _active_chat_jobs[sid] = {
                 "running": True,
                 "started_at": time.time(),
-                "progress": {"stage": "connecting", "label": "Connecting…" if chat_req.language == "en" else "Menghubungi asisten…", "step": 0, "max_steps": 15},
+                "progress": {"stage": "connecting", "label": init_label, "step": 0, "max_steps": 15},
+                "steps": [{
+                    "id": f"srv-{init_ts_ms}-init",
+                    "stage": "connecting",
+                    "label": init_label,
+                    "server": "",
+                    "step": 0,
+                    "startedAt": init_ts_ms,
+                    "status": "running",
+                }],
             }
         await queue.put({"type": "session", **session_info})
 
@@ -3265,6 +3419,7 @@ async def chat_stream_endpoint(
         sid = tracked_session_id[0]
         if sid and sid in _active_chat_jobs:
             _active_chat_jobs[sid]["progress"] = dict(event)
+            _update_job_steps(_active_chat_jobs[sid], event)
         await queue.put({"type": "progress", **event})
 
     async def on_token(text: str = "", reset: bool = False):
