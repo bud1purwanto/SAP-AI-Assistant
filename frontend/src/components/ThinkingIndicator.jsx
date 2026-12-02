@@ -18,8 +18,9 @@ import {
 import { useLanguage } from '../hooks/useLanguage';
 
 /**
- * Indikator progres jawaban AI berbasis checkpoint per langkah (gaya Antigravity / Claude),
- * menampilkan riwayat langkah yang dapat dibuka-tutup beserta durasi real-time.
+ * Indikator progres jawaban AI berbasis checklist checkpoint per langkah
+ * (gaya Antigravity / Claude): menampilkan seluruh rencana langkah sekaligus
+ * dengan status selesai (centang), berjalan (animasi + durasi), dan menunggu (lingkaran).
  */
 
 export const formatStepDuration = (ms) => {
@@ -48,7 +49,7 @@ const formatLiveSeconds = (ms) => {
   return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`;
 };
 
-const cleanDoneLabel = (text) => {
+const cleanLabelText = (text) => {
   if (!text) return '';
   return String(text).replace(/[….]+$/, '').trim();
 };
@@ -168,37 +169,73 @@ const resolveFallbackLabel = (progress, t) => {
   return key ? t(key) : t('thinking.processing');
 };
 
-const resolveStepText = (step, t, isDone = false) => {
+const resolveStepText = (step, t, keepEllipsis = false) => {
   const raw = (step?.label || '').trim();
   const text = raw || resolveFallbackLabel(step, t);
-  return isDone ? cleanDoneLabel(text) : text;
+  return keepEllipsis ? text : cleanLabelText(text);
 };
 
-const CheckpointRow = ({ step, t }) => {
+const CheckpointRow = ({ step, t, nowMs = 0 }) => {
   const { Icon, context } = resolveContext(step, t);
-  const label = resolveStepText(step, t, true);
-  const durationLabel = step.durationMs != null ? formatStepDuration(step.durationMs) : null;
+  const status = step?.status || 'done';
+  const isDone = status === 'done';
+  const isRunning = status === 'running';
+  const isPending = status === 'pending';
+
+  const label = resolveStepText(step, t, isRunning);
+  const liveElapsedMs = isRunning && step?.startedAt ? Math.max(0, nowMs - step.startedAt) : 0;
+  const durationLabel = isDone && step.durationMs != null
+    ? formatStepDuration(step.durationMs)
+    : (isRunning && liveElapsedMs >= 1000 ? formatLiveSeconds(liveElapsedMs) : null);
 
   return (
-    <div className="flex items-start justify-between gap-2 py-1 text-xs min-w-0">
-      <div className="flex items-start gap-2 min-w-0 flex-1">
-        <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-          <Check className="w-2.5 h-2.5 stroke-[2.5]" aria-hidden="true" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <span className="text-content-secondary font-medium break-words [overflow-wrap:anywhere] leading-snug">
+    <div className="flex items-start justify-between gap-2.5 py-1.5 text-xs min-w-0">
+      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+        {/* Status Icon: Centang (selesai), Spinner (berjalan), Lingkaran kosong (menunggu) */}
+        {isDone ? (
+          <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+            <Check className="w-2.5 h-2.5 stroke-[2.5]" aria-hidden="true" />
+          </span>
+        ) : isRunning ? (
+          <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center text-accent">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+          </span>
+        ) : (
+          <span
+            className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center"
+            aria-hidden="true"
+          >
+            <span className="h-3.5 w-3.5 rounded-full border-[1.5px] border-content-subtle/45" />
+          </span>
+        )}
+
+        <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <span
+            className={`break-words [overflow-wrap:anywhere] leading-snug ${
+              isRunning
+                ? 'text-content font-semibold'
+                : isDone
+                  ? 'text-content-secondary font-medium'
+                  : 'text-content-muted/70 font-normal'
+            }`}
+          >
             {label}
           </span>
-          {step.stage === 'tool' && context && (
-            <span className="ml-1.5 inline-flex items-center gap-1 rounded-md bg-surface-sunken px-1.5 py-0.5 text-[10px] font-medium text-content-muted border border-line/60 align-middle">
+          {step.stage === 'tool' && context && !isPending && (
+            <span className="inline-flex items-center gap-1 rounded-md bg-surface-sunken px-2 py-0.5 text-[10px] font-medium text-content-muted border border-line/70 shrink-0">
               <Icon className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-              <span className="truncate max-w-[120px]">{context}</span>
+              <span className="truncate max-w-[140px]">{context}</span>
             </span>
           )}
         </div>
       </div>
+
       {durationLabel && (
-        <span className="text-[11px] font-mono text-content-subtle tabular-nums shrink-0 mt-0.5">
+        <span
+          className={`text-[11px] font-mono tabular-nums shrink-0 mt-0.5 ${
+            isRunning ? 'text-accent font-medium' : 'text-content-subtle'
+          }`}
+        >
           {durationLabel}
         </span>
       )}
@@ -215,7 +252,7 @@ export const ProcessCheckpointsSummary = ({ steps = [], defaultExpanded = false 
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   const visibleSteps = Array.isArray(steps)
-    ? steps.filter((s) => s && s.stage !== 'done')
+    ? steps.filter((s) => s && s.stage !== 'done' && s.status !== 'pending')
     : [];
 
   if (visibleSteps.length === 0) return null;
@@ -252,7 +289,7 @@ export const ProcessCheckpointsSummary = ({ steps = [], defaultExpanded = false 
       {expanded && (
         <div className="mt-2 ml-1.5 pl-3 border-l-2 border-line/70 space-y-0.5 animate-fadeIn">
           {visibleSteps.map((step, idx) => (
-            <CheckpointRow key={step.id || `chk-${idx}`} step={step} t={t} />
+            <CheckpointRow key={step.id || `chk-${idx}`} step={{ ...step, status: 'done' }} t={t} />
           ))}
         </div>
       )}
@@ -264,30 +301,29 @@ const ThinkingIndicator = ({ progress, steps = [], onStop, onComplete }) => {
   const { t } = useLanguage();
   const targetPercent = computeTargetPercent(progress);
   const [displayPercent, setDisplayPercent] = useState(1);
-  const [expanded, setExpanded] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const mountTimeRef = useRef(Date.now());
 
-  const completedSteps = Array.isArray(steps)
-    ? steps.filter((s) => s && s.status === 'done' && s.stage !== 'done')
-    : [];
-  const runningStep = Array.isArray(steps)
-    ? [...steps].reverse().find((s) => s && s.status === 'running' && s.stage !== 'done')
-    : null;
+  const checklistSteps = Array.isArray(steps) && steps.length > 0
+    ? steps.filter((s) => s && s.stage !== 'done')
+    : (progress && progress.stage !== 'done'
+        ? [{
+            id: 'fallback-active',
+            stage: progress.stage,
+            label: progress.label,
+            server: progress.server,
+            startedAt: mountTimeRef.current,
+            status: 'running',
+          }]
+        : []);
 
-  const activeStep = runningStep || (progress && progress.stage !== 'done'
-    ? {
-        stage: progress.stage,
-        label: progress.label,
-        server: progress.server,
-        startedAt: mountTimeRef.current,
-        status: 'running',
-      }
-    : null);
+  const runningStep = [...checklistSteps].reverse().find((s) => s.status === 'running') || null;
+  const doneCount = checklistSteps.filter((s) => s.status === 'done').length;
+  const totalCount = checklistSteps.length;
 
-  const { Icon, context, isSpinning } = resolveContext(activeStep || progress, t);
-  const activeLabel = resolveStepText(activeStep || progress, t, false);
-  const activeElapsedMs = activeStep?.startedAt ? Math.max(0, nowMs - activeStep.startedAt) : 0;
+  const { Icon, context, isSpinning } = resolveContext(runningStep || progress, t);
+  const activeLabel = resolveStepText(runningStep || progress, t, true);
+  const totalElapsedMs = Math.max(0, nowMs - mountTimeRef.current);
 
   const targetRef = useRef(targetPercent);
   const isDoneRef = useRef(progress?.stage === 'done');
@@ -308,7 +344,6 @@ const ThinkingIndicator = ({ progress, steps = [], onStop, onComplete }) => {
     return () => clearInterval(interval);
   }, [progress?.stage]);
 
-  // Timer 1 detik untuk durasi langkah aktif (gaya Antigravity / Claude)
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
@@ -320,105 +355,87 @@ const ThinkingIndicator = ({ progress, steps = [], onStop, onComplete }) => {
     return () => clearTimeout(timer);
   }, [displayPercent, progress?.stage, onComplete]);
 
-  const completedCountLabel = completedSteps.length === 1
-    ? t('thinking.stepCompletedSingle')
-    : t('thinking.stepsCompleted', { count: completedSteps.length });
-
   return (
     <div className="flex items-start gap-2.5 sm:gap-3 my-3 animate-fadeIn max-w-full" role="status" aria-live="polite">
       <div className="w-8 h-8 rounded-xl bg-accent/15 text-accent border border-accent/25 flex items-center justify-center mt-1 shrink-0 shadow-2xs">
         <Icon className={`w-4 h-4 ${isSpinning ? 'animate-spin' : 'animate-pulse'}`} aria-hidden="true" />
       </div>
 
-      <div className="bg-surface border border-line/80 rounded-2xl rounded-tl-xs p-3.5 sm:p-4 min-w-0 flex-1 max-w-lg shadow-xs space-y-2.5 overflow-hidden">
-        {/* Baris Atas: Pill Checkpoint Selesai (bisa dibuka-tutup) + Persentase + Stop */}
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          {completedSteps.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => setExpanded((prev) => !prev)}
-              aria-expanded={expanded}
-              title={expanded ? t('thinking.hideCheckpoints') : t('thinking.showCheckpoints')}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold bg-surface-sunken hover:bg-surface-hover text-content-secondary border border-line/80 transition-colors cursor-pointer min-w-0 max-w-full"
-            >
-              <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                <Check className="w-2.5 h-2.5 stroke-[2.5]" aria-hidden="true" />
+      <div className="min-w-0 flex-1 max-w-lg space-y-2 overflow-hidden">
+        {/* Kartu Checklist Utama (seluruh step tampil dari awal dan dicentang satu per satu) */}
+        <div className="bg-surface border border-line/80 rounded-2xl rounded-tl-xs p-3.5 sm:p-4 shadow-xs space-y-2.5 overflow-hidden">
+          {/* Header: Judul Checklist + Rasio Step + Persentase + Stop */}
+          <div className="flex items-center justify-between gap-2 flex-wrap pb-1 border-b border-line/60">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-content-subtle truncate">
+                {t('thinking.processLog')}
               </span>
-              <span className="truncate">{completedCountLabel}</span>
-              {expanded ? (
-                <ChevronDown className="w-3.5 h-3.5 text-content-subtle shrink-0" aria-hidden="true" />
-              ) : (
-                <ChevronRight className="w-3.5 h-3.5 text-content-subtle shrink-0" aria-hidden="true" />
+              {totalCount > 0 && (
+                <span className="text-[11px] font-mono font-semibold text-content-muted bg-surface-sunken px-1.5 py-0.5 rounded-md border border-line/60 tabular-nums shrink-0">
+                  {doneCount}/{totalCount}
+                </span>
               )}
-            </button>
-          ) : (
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-content-subtle">
-              {t('thinking.processLog')}
-            </span>
-          )}
+            </div>
 
-          <div className="flex items-center gap-2 shrink-0 ml-auto">
-            <span className="text-xs font-mono font-bold text-accent tabular-nums">
-              {displayPercent}%
-            </span>
-            {onStop && (
-              <button
-                type="button"
-                onClick={onStop}
-                className="flex items-center gap-1 text-[11px] font-semibold text-content-muted hover:text-rose-500 hover:bg-rose-500/10 border border-line/80 rounded-lg px-2 py-0.5 transition-all shrink-0 cursor-pointer active:scale-95"
-              >
-                <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
-                {t('thinking.stop')}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Daftar Checkpoint yang Sudah Selesai (expandable) */}
-        {expanded && completedSteps.length > 0 && (
-          <div className="ml-1.5 pl-3 border-l-2 border-line/70 space-y-0.5 py-0.5 animate-fadeIn">
-            {completedSteps.map((step, idx) => (
-              <CheckpointRow key={step.id || `done-${idx}`} step={step} t={t} />
-            ))}
-          </div>
-        )}
-
-        {/* Langkah Aktif Saat Ini (dengan dot berdenyut + durasi detik real-time) */}
-        <div className="flex items-start justify-between gap-2.5 pt-0.5 min-w-0">
-          <div className="flex items-start gap-2 min-w-0 flex-1">
-            <span className="relative flex h-2 w-2 shrink-0 mt-1.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent/60 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-accent" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-xs sm:text-sm text-content font-semibold font-display break-words [overflow-wrap:anywhere] leading-snug">
-                {activeLabel}
-              </p>
-              <span className="text-[11px] text-content-muted font-medium block mt-0.5 truncate">
-                {context}
+            <div className="flex items-center gap-2 shrink-0 ml-auto">
+              <span className="text-xs font-mono font-bold text-accent tabular-nums">
+                {displayPercent}%
               </span>
+              {onStop && (
+                <button
+                  type="button"
+                  onClick={onStop}
+                  className="flex items-center gap-1 text-[11px] font-semibold text-content-muted hover:text-rose-500 hover:bg-rose-500/10 border border-line/80 rounded-lg px-2 py-0.5 transition-all shrink-0 cursor-pointer active:scale-95"
+                >
+                  <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                  {t('thinking.stop')}
+                </button>
+              )}
             </div>
           </div>
-          {activeElapsedMs >= 1000 && (
-            <span className="text-[11px] font-mono text-content-subtle tabular-nums shrink-0 mt-0.5">
-              {formatLiveSeconds(activeElapsedMs)}
-            </span>
-          )}
+
+          {/* Daftar Checklist Lengkap: Selesai (✓), Berjalan (spinner), Menunggu (○) */}
+          <div className="space-y-0.5">
+            {checklistSteps.map((step, idx) => (
+              <CheckpointRow
+                key={step.id || `step-${idx}`}
+                step={step}
+                t={t}
+                nowMs={nowMs}
+              />
+            ))}
+          </div>
+
+          {/* Progress Bar Tipis */}
+          <div
+            className="h-1 w-full bg-surface-sunken rounded-full overflow-hidden border border-line/40"
+            role="progressbar"
+            aria-valuenow={displayPercent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label={t('thinking.progressAria', { label: activeLabel })}
+          >
+            <div
+              className="h-full bg-gradient-to-r from-indigo-500 to-violet-600 rounded-full transition-[width] duration-150"
+              style={{ width: `${displayPercent}%` }}
+            />
+          </div>
         </div>
 
-        {/* Progress Bar Tipis */}
-        <div
-          className="h-1 w-full bg-surface-sunken rounded-full overflow-hidden border border-line/40"
-          role="progressbar"
-          aria-valuenow={displayPercent}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-label={t('thinking.progressAria', { label: activeLabel })}
-        >
-          <div
-            className="h-full bg-gradient-to-r from-indigo-500 to-violet-600 rounded-full transition-[width] duration-150"
-            style={{ width: `${displayPercent}%` }}
-          />
+        {/* Baris Fokus Aktif di Bawah Kartu (gaya Antigravity) */}
+        <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-content-muted min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 truncate">
+            <span className="relative flex h-1.5 w-1.5 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent/60 opacity-75" />
+              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-accent" />
+            </span>
+            <span className="truncate font-medium">{context}</span>
+          </div>
+          {totalElapsedMs >= 1000 && (
+            <span className="font-mono text-content-subtle tabular-nums shrink-0">
+              {formatLiveSeconds(totalElapsedMs)}
+            </span>
+          )}
         </div>
       </div>
     </div>

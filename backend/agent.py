@@ -972,9 +972,18 @@ async def process_chat(chat_req: ChatRequest, user_role: Union[str, list, None] 
     # keberapa dari batas iterasi agen, beserta keterangan yang sedang dikerjakan.
     progress = on_progress or _noop_progress
 
-    async def report(stage: str, label: str, step: int = 0, server: str = ""):
+    async def report(stage: str, label: str, step: int = 0, server: str = "", plan: Optional[list] = None):
         try:
-            await progress(stage=stage, label=label, step=step, max_steps=MAX_ITERATIONS, server=server)
+            payload = {
+                "stage": stage,
+                "label": label,
+                "step": step,
+                "max_steps": MAX_ITERATIONS,
+                "server": server,
+            }
+            if plan is not None:
+                payload["plan"] = plan
+            await progress(**payload)
         except Exception as e:  # progres tidak boleh menjatuhkan percakapan
             logger.warning(f"Gagal mengirim progres: {e}")
 
@@ -2001,13 +2010,72 @@ async def process_chat(chat_req: ChatRequest, user_role: Union[str, list, None] 
         f"plan_requirements={len(_analysis_plan.requirements)}"
     )
 
-    # Progres tahapan investigasi spesifik
+    # Bangun rencana langkah checklist agar UI langsung menampilkan semua checkpoint
+    # (selesai, berjalan, menunggu) secara rapi seperti gaya Antigravity / Claude.
+    _source_plan_labels = {
+        "email": ("Checking email service", "Memeriksa layanan email"),
+        "sap": ("Retrieving SAP system data", "Mengambil data sistem SAP"),
+        "sql": ("Querying SQL database", "Membaca data dari database SQL"),
+        "rag": ("Searching knowledge base (SOP)", "Mencari referensi dokumen (SOP)"),
+    }
+    _planned_steps = [
+        {
+            "id": "plan-analyze",
+            "stage": "thinking",
+            "label": "Analyzing question" if is_en else "Menganalisis pertanyaan",
+            "server": "",
+        }
+    ]
+    if _analysis_intent.kind in ("grounded_lookup", "deep_analysis"):
+        _req_sources = list(_analysis_intent.required_sources or [])
+        if _req_sources:
+            for _src in _req_sources:
+                _s_key = str(_src).lower().strip()
+                _lbl_en, _lbl_id = _source_plan_labels.get(
+                    _s_key,
+                    (f"Retrieving {_s_key.upper()} data", f"Mengambil data {_s_key.upper()}"),
+                )
+                _planned_steps.append({
+                    "id": f"plan-tool-{_s_key}",
+                    "stage": "tool",
+                    "label": _lbl_en if is_en else _lbl_id,
+                    "server": _s_key,
+                })
+        else:
+            _planned_steps.append({
+                "id": "plan-tool-generic",
+                "stage": "tool",
+                "label": "Retrieving live system data" if is_en else "Mengambil data sistem",
+                "server": "",
+            })
+    _planned_steps.append({
+        "id": "plan-formulate",
+        "stage": "thinking",
+        "label": "Formulating response" if is_en else "Menyusun jawaban dari data",
+        "server": "",
+    })
+    if _analysis_intent.kind == "deep_analysis":
+        _planned_steps.append({
+            "id": "plan-review",
+            "stage": "reviewing",
+            "label": "Reviewing answer quality" if is_en else "Memeriksa kualitas jawaban",
+            "server": "",
+        })
+
+    # Progres tahapan investigasi spesifik sekaligus kirim daftar rencana langkah
     if _analysis_intent.kind in ("grounded_lookup", "deep_analysis"):
         _stage_label = (
             "Planning investigation…" if is_en
             else "Menyusun rencana investigasi…"
         )
-        await report("investigating", _stage_label, 0)
+        await report("investigating", _stage_label, 0, plan=_planned_steps)
+    else:
+        await report(
+            "thinking",
+            "Analyzing question…" if is_en else "Menganalisis pertanyaan…",
+            1,
+            plan=_planned_steps,
+        )
 
     # Suntikkan panduan strategi query per domain
     _strategy_text = build_strategy_guidance(_analysis_intent, _analysis_plan)

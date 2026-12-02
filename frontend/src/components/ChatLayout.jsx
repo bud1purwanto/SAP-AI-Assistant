@@ -379,57 +379,185 @@ const ChatLayout = () => {
 
   const recordProgressCheckpoint = useCallback((key, event) => {
     const now = Date.now();
+    const normalizeLabel = (str) => String(str || '').replace(/[….]+$/, '').trim().toLowerCase();
     const prevList = sessionStepsRef.current[key] || [];
+
     if (!event) {
       sessionStepsRef.current[key] = [];
       setSessionStepsMap((prev) => ({ ...prev, [key]: [] }));
       return [];
     }
 
+    // Inisialisasi checklist awal agar seluruh langkah utama langsung tampil dengan lingkaran menunggu (○)
+    if (event.stage === '__init__') {
+      const hasFiles = Boolean(event.hasAttachments);
+      const seed = [
+        {
+          id: `${key}-init-connect`,
+          stage: 'connecting',
+          label: t('thinking.connecting'),
+          server: '',
+          startedAt: now,
+          status: 'running',
+        },
+        ...(hasFiles ? [{
+          id: `${key}-init-read`,
+          stage: 'reading',
+          label: t('thinking.reading'),
+          server: '',
+          startedAt: null,
+          status: 'pending',
+        }] : []),
+        {
+          id: `${key}-init-analyze`,
+          stage: 'thinking',
+          label: language === 'en' ? 'Analyzing question' : 'Menganalisis pertanyaan',
+          server: '',
+          startedAt: null,
+          status: 'pending',
+        },
+        {
+          id: `${key}-init-formulate`,
+          stage: 'thinking',
+          label: language === 'en' ? 'Formulating response' : 'Menyusun jawaban dari data',
+          server: '',
+          startedAt: null,
+          status: 'pending',
+        },
+      ];
+      sessionStepsRef.current[key] = seed;
+      setSessionStepsMap((prev) => ({ ...prev, [key]: seed }));
+      return seed;
+    }
+
     if (event.stage === 'done') {
-      const finalized = prevList.map((item) =>
-        item.status === 'running'
-          ? { ...item, status: 'done', durationMs: Math.max(100, now - (item.startedAt || now)) }
-          : item,
-      );
+      const finalized = prevList
+        .map((item) =>
+          item.status === 'running'
+            ? { ...item, status: 'done', durationMs: Math.max(100, now - (item.startedAt || now)) }
+            : item,
+        )
+        .filter((item) => item.status === 'done');
       sessionStepsRef.current[key] = finalized;
       setSessionStepsMap((prev) => ({ ...prev, [key]: finalized }));
       return finalized;
     }
 
-    const last = prevList[prevList.length - 1];
     const incomingLabel = (event.label || '').trim();
-    const incomingServer = (event.server || '').trim();
-    if (
-      last &&
-      last.status === 'running' &&
-      last.stage === event.stage &&
-      (last.label || '').trim() === incomingLabel &&
-      (last.server || '').trim() === incomingServer
-    ) {
-      return prevList;
+    const incomingNorm = normalizeLabel(incomingLabel);
+    const incomingServer = (event.server || '').trim().toLowerCase();
+
+    // 1. Jika event membawa rencana langkah (plan) dari backend, gabungkan dengan step yang sudah selesai
+    let workingList = prevList;
+    if (Array.isArray(event.plan) && event.plan.length > 0) {
+      const completedSoFar = prevList
+        .filter((item) => item.status === 'done' || item.status === 'running')
+        .map((item) =>
+          item.status === 'running'
+            ? { ...item, status: 'done', durationMs: Math.max(100, now - (item.startedAt || now)) }
+            : item,
+        );
+      const plannedPending = event.plan.map((p, idx) => ({
+        id: p.id || `${key}-plan-${idx}`,
+        stage: p.stage || 'thinking',
+        label: (p.label || '').trim(),
+        server: (p.server || '').trim().toLowerCase(),
+        startedAt: null,
+        status: 'pending',
+      }));
+      workingList = [...completedSoFar, ...plannedPending];
     }
 
-    const updatedPrev = prevList.map((item, idx) =>
-      idx === prevList.length - 1 && item.status === 'running'
+    // 2. Cek apakah event ini identik dengan langkah yang sedang berjalan (abaikan elipsis '…'
+    //    serta satukan stage 'connecting' agar tidak pernah muncul 2x meski teks ID/EN berbeda)
+    const runningIdx = workingList.findIndex((item) => item.status === 'running');
+    if (runningIdx !== -1) {
+      const curr = workingList[runningIdx];
+      const isSameConnecting = curr.stage === 'connecting' && event.stage === 'connecting';
+      if (
+        isSameConnecting ||
+        (curr.stage === event.stage &&
+          (curr.server || '').toLowerCase() === incomingServer &&
+          (normalizeLabel(curr.label) === incomingNorm || !incomingNorm))
+      ) {
+        return workingList;
+      }
+    }
+
+    // 3. Tandai langkah yang sebelumnya berjalan sebagai selesai (✓)
+    const closedList = workingList.map((item) =>
+      item.status === 'running'
         ? { ...item, status: 'done', durationMs: Math.max(100, now - (item.startedAt || now)) }
         : item,
     );
 
-    const nextStep = {
-      id: `${key}-${now}-${updatedPrev.length}`,
-      stage: event.stage,
-      label: incomingLabel,
-      server: incomingServer,
-      step: event.step || 0,
-      startedAt: now,
-      status: 'running',
-    };
-    const nextList = [...updatedPrev, nextStep];
+    // 4. Cari langkah pending yang cocok untuk dipromosikan in-place menjadi running
+    let matchIdx = -1;
+    if (event.stage === 'tool') {
+      matchIdx = closedList.findIndex(
+        (item) =>
+          item.status === 'pending' &&
+          item.stage === 'tool' &&
+          ((item.server && item.server === incomingServer) || !item.server),
+      );
+    } else if (event.stage === 'thinking') {
+      matchIdx = closedList.findIndex(
+        (item) =>
+          item.status === 'pending' &&
+          item.stage === 'thinking' &&
+          (normalizeLabel(item.label) === incomingNorm ||
+            (event.step > 1 && normalizeLabel(item.label).includes('formul')) ||
+            (event.step > 1 && normalizeLabel(item.label).includes('menyusun'))),
+      );
+      if (matchIdx === -1) {
+        matchIdx = closedList.findIndex((item) => item.status === 'pending' && item.stage === 'thinking');
+      }
+    } else {
+      matchIdx = closedList.findIndex((item) => item.status === 'pending' && item.stage === event.stage);
+    }
+
+    let nextList;
+    if (matchIdx !== -1) {
+      nextList = closedList.map((item, idx) =>
+        idx === matchIdx
+          ? {
+              ...item,
+              label: incomingLabel || item.label,
+              server: incomingServer || item.server,
+              step: event.step || item.step || 0,
+              startedAt: now,
+              status: 'running',
+            }
+          : item,
+      );
+    } else {
+      // Tidak ada placeholder pending yang cocok (mis. pemanggilan tool ke-2 atau investigasi):
+      // sisipkan tepat sebelum langkah pending pertama agar urutan tetap rapi di atas "Menyusun jawaban"
+      const newStep = {
+        id: `${key}-${now}-${closedList.length}`,
+        stage: event.stage,
+        label: incomingLabel,
+        server: incomingServer,
+        step: event.step || 0,
+        startedAt: now,
+        status: 'running',
+      };
+      const firstPendingIdx = closedList.findIndex((item) => item.status === 'pending');
+      if (firstPendingIdx !== -1) {
+        nextList = [
+          ...closedList.slice(0, firstPendingIdx),
+          newStep,
+          ...closedList.slice(firstPendingIdx),
+        ];
+      } else {
+        nextList = [...closedList, newStep];
+      }
+    }
+
     sessionStepsRef.current[key] = nextList;
     setSessionStepsMap((prev) => ({ ...prev, [key]: nextList }));
     return nextList;
-  }, []);
+  }, [language, t]);
 
   // Text-to-Speech (TTS) untuk mendengarkan jawaban asisten
   const tts = useTextToSpeech({ language });
@@ -1246,8 +1374,7 @@ const ChatLayout = () => {
       ...prev,
       [targetKey]: initialProgress,
     }));
-    recordProgressCheckpoint(targetKey, null);
-    recordProgressCheckpoint(targetKey, initialProgress);
+    recordProgressCheckpoint(targetKey, { stage: '__init__', hasAttachments: Array.isArray(attachments) && attachments.length > 0 });
     setSessionErrorMap((prev) => ({ ...prev, [targetKey]: null }));
     resetStream(targetKey);
 
