@@ -11,6 +11,7 @@ import { copyToClipboard } from '../lib/clipboard';
 import { useLanguage } from '../hooks/useLanguage';
 import MermaidDiagram from './MermaidDiagram';
 import UsagePill from './UsagePill';
+import { ProcessCheckpointsSummary } from './ThinkingIndicator';
 import { ABAP_TOKEN_CLASS, getCodeBlockMeta, isAbapLanguage, tokenizeAbap } from '../lib/abapHighlight';
 
 const ARTIFACT_ICON = {
@@ -709,7 +710,9 @@ const ChatMessage = ({
 
         {/* AI Card Bubble with Soft Clean Pastel Styling */}
         <div className="relative px-4 sm:px-6 py-4 sm:py-5 rounded-3xl rounded-tl-sm text-[14px] sm:text-[14.5px] leading-relaxed bg-surface-raised border border-line text-content shadow-xs transition-all select-text break-words [overflow-wrap:anywhere] max-w-full overflow-hidden">
-          
+          {Array.isArray(message.processSteps) && message.processSteps.length > 0 && (
+            <ProcessCheckpointsSummary steps={message.processSteps} />
+          )}
           <div className={`prose prose-sm max-w-none text-content-secondary select-text break-words [overflow-wrap:anywhere] min-w-0 max-w-full ${isStreaming ? 'chat-streaming-active' : ''}`}>
             <ReactMarkdown 
               remarkPlugins={[remarkGfm, remarkMath]}

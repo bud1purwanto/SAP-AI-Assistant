@@ -111,9 +111,11 @@ const ChatLayout = () => {
     [DRAFT_SESSION_KEY]: [],
   }));
 
-  // Status loading, progress, error, dan controller per session
+  // Status loading, progress, checkpoint langkah, error, dan controller per session
   const [sessionLoadingMap, setSessionLoadingMap] = useState({});
   const [sessionProgressMap, setSessionProgressMap] = useState({});
+  const [sessionStepsMap, setSessionStepsMap] = useState({});
+  const sessionStepsRef = useRef({});
   // Aliran teks jawaban halus dengan efek ketikan adaptif (typewriter stream)
   const {
     streamMap: sessionStreamMap,
@@ -372,7 +374,62 @@ const ChatLayout = () => {
   const isCurrentLoading = Boolean(sessionLoadingMap[activeSessionKey]);
   const currentStream = sessionStreamMap[activeSessionKey] || '';
   const currentProgress = sessionProgressMap[activeSessionKey] || null;
+  const currentSteps = sessionStepsMap[activeSessionKey] || [];
   const currentSessionError = sessionErrorMap[activeSessionKey] || null;
+
+  const recordProgressCheckpoint = useCallback((key, event) => {
+    const now = Date.now();
+    const prevList = sessionStepsRef.current[key] || [];
+    if (!event) {
+      sessionStepsRef.current[key] = [];
+      setSessionStepsMap((prev) => ({ ...prev, [key]: [] }));
+      return [];
+    }
+
+    if (event.stage === 'done') {
+      const finalized = prevList.map((item) =>
+        item.status === 'running'
+          ? { ...item, status: 'done', durationMs: Math.max(100, now - (item.startedAt || now)) }
+          : item,
+      );
+      sessionStepsRef.current[key] = finalized;
+      setSessionStepsMap((prev) => ({ ...prev, [key]: finalized }));
+      return finalized;
+    }
+
+    const last = prevList[prevList.length - 1];
+    const incomingLabel = (event.label || '').trim();
+    const incomingServer = (event.server || '').trim();
+    if (
+      last &&
+      last.status === 'running' &&
+      last.stage === event.stage &&
+      (last.label || '').trim() === incomingLabel &&
+      (last.server || '').trim() === incomingServer
+    ) {
+      return prevList;
+    }
+
+    const updatedPrev = prevList.map((item, idx) =>
+      idx === prevList.length - 1 && item.status === 'running'
+        ? { ...item, status: 'done', durationMs: Math.max(100, now - (item.startedAt || now)) }
+        : item,
+    );
+
+    const nextStep = {
+      id: `${key}-${now}-${updatedPrev.length}`,
+      stage: event.stage,
+      label: incomingLabel,
+      server: incomingServer,
+      step: event.step || 0,
+      startedAt: now,
+      status: 'running',
+    };
+    const nextList = [...updatedPrev, nextStep];
+    sessionStepsRef.current[key] = nextList;
+    setSessionStepsMap((prev) => ({ ...prev, [key]: nextList }));
+    return nextList;
+  }, []);
 
   // Text-to-Speech (TTS) untuk mendengarkan jawaban asisten
   const tts = useTextToSpeech({ language });
@@ -1133,6 +1190,7 @@ const ChatLayout = () => {
     abortStream(targetSessionKey);
     setSessionLoadingMap((prev) => ({ ...prev, [targetSessionKey]: false }));
     setSessionProgressMap((prev) => ({ ...prev, [targetSessionKey]: null }));
+    recordProgressCheckpoint(targetSessionKey, null);
   };
 
   /**
@@ -1183,10 +1241,13 @@ const ChatLayout = () => {
       [targetKey]: outgoing,
     }));
     setSessionLoadingMap((prev) => ({ ...prev, [targetKey]: true }));
+    const initialProgress = { stage: 'connecting', label: t('thinking.connecting'), step: 0, max_steps: 6 };
     setSessionProgressMap((prev) => ({
       ...prev,
-      [targetKey]: { stage: 'connecting', label: t('thinking.connecting'), step: 0, max_steps: 6 },
+      [targetKey]: initialProgress,
     }));
+    recordProgressCheckpoint(targetKey, null);
+    recordProgressCheckpoint(targetKey, initialProgress);
     setSessionErrorMap((prev) => ({ ...prev, [targetKey]: null }));
     resetStream(targetKey);
 
@@ -1268,6 +1329,7 @@ const ChatLayout = () => {
           onProgress: (event) => {
             lastStreamActivityRef.current[targetKey] = Date.now();
             setSessionProgressMap((prev) => ({ ...prev, [targetKey]: event }));
+            recordProgressCheckpoint(targetKey, event);
           },
           onToken: (chunk) => {
             // Tampilkan token segera. Nilai null adalah token_reset dari
@@ -1282,6 +1344,8 @@ const ChatLayout = () => {
         ...prev,
         [targetKey]: { ...prev[targetKey], stage: 'done', label: isEn ? 'Completed' : 'Selesai' },
       }));
+      const finalizedSteps = recordProgressCheckpoint(targetKey, { stage: 'done' })
+        .filter((s) => s && s.stage !== 'done');
       if (controller.signal.aborted) return;
       // Sinkronkan potongan terakhir dengan hasil final tanpa menunggu animasi
       // progress mencapai 100 persen.
@@ -1293,6 +1357,7 @@ const ChatLayout = () => {
         content: data.reply,
         sources: data.sources || [],
         artifacts: data.artifacts || [],
+        processSteps: finalizedSteps,
         feedback: null,
         usage: data.usage || null,
         created_at: new Date().toISOString(),
@@ -1433,6 +1498,15 @@ const ChatLayout = () => {
         [targetKey]: null,
         ...(finalSessionId ? { [finalSessionId]: null } : {}),
         [DRAFT_SESSION_KEY]: null,
+      }));
+      delete sessionStepsRef.current[targetKey];
+      if (finalSessionId) delete sessionStepsRef.current[finalSessionId];
+      delete sessionStepsRef.current[DRAFT_SESSION_KEY];
+      setSessionStepsMap((prev) => ({
+        ...prev,
+        [targetKey]: [],
+        ...(finalSessionId ? { [finalSessionId]: [] } : {}),
+        [DRAFT_SESSION_KEY]: [],
       }));
       resetStream(targetKey);
       if (finalSessionId && finalSessionId !== targetKey) {
@@ -2679,17 +2753,22 @@ const ChatLayout = () => {
                   />
                 ))}
 
-                {/* Tampilkan indikator proses selama AI berpikir/memanggil tool; begitu teks jawaban mulai mengalir, sembunyikan loading agar rapi */}
+                {/* Tampilkan indikator proses berbasis checkpoint selama AI berpikir/memanggil tool */}
                 {isCurrentLoading && !currentStream.trim() && (
                   <ThinkingIndicator
                     progress={currentProgress}
+                    steps={currentSteps}
                     onStop={() => stopGeneration(activeSessionKey)}
                   />
                 )}
 
                 {isCurrentLoading && currentStream.trim() && (
                   <ChatMessage
-                    message={{ role: 'assistant', content: hidePendingArtifact(currentStream) }}
+                    message={{
+                      role: 'assistant',
+                      content: hidePendingArtifact(currentStream),
+                      processSteps: currentSteps.filter((s) => s.status === 'done' && s.stage !== 'done'),
+                    }}
                     isStreaming
                     tts={tts}
                   />

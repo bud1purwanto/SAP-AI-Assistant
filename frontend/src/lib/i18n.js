@@ -220,6 +220,13 @@ export const TRANSLATIONS = {
     'thinking.service_file': 'Generating Document',
     'thinking.investigating': 'Investigating data sources',
     'thinking.reviewing': 'Reviewing answer quality',
+    'thinking.stepsCompleted': '{count} steps completed',
+    'thinking.stepCompletedSingle': '1 step completed',
+    'thinking.processLog': 'Process checkpoints',
+    'thinking.showCheckpoints': 'Show process steps',
+    'thinking.hideCheckpoints': 'Hide process steps',
+    'thinking.stepRunning': 'Running',
+    'thinking.stepDone': 'Done',
 
     // Token & Quota
     'quota.exhausted': 'Your daily token quota is exhausted',
@@ -855,6 +862,13 @@ export const TRANSLATIONS = {
     'thinking.service_file': 'Menyiapkan Berkas',
     'thinking.investigating': 'Menginvestigasi sumber data',
     'thinking.reviewing': 'Memeriksa kualitas jawaban',
+    'thinking.stepsCompleted': '{count} langkah selesai',
+    'thinking.stepCompletedSingle': '1 langkah selesai',
+    'thinking.processLog': 'Checkpoint proses',
+    'thinking.showCheckpoints': 'Lihat langkah proses',
+    'thinking.hideCheckpoints': 'Sembunyikan langkah proses',
+    'thinking.stepRunning': 'Berjalan',
+    'thinking.stepDone': 'Selesai',
 
     // Token & Quota
     'quota.exhausted': 'Kuota token harian Anda sudah habis',
