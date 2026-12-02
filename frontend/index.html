@@ -71,11 +71,12 @@
           } catch (e) {}
           root.setAttribute('data-theme', t);
           root.classList.toggle('dark', t === 'dark');
-          var schemeVal = t === 'dark' ? 'dark' : 'only light';
+          var isSamsung = typeof navigator !== 'undefined' && /SamsungBrowser/i.test(navigator.userAgent || '');
+          var schemeVal = t === 'dark' ? 'dark' : (isSamsung ? 'light dark' : 'only light');
           root.style.colorScheme = schemeVal;
           var metaTheme = document.getElementById('meta-theme-color');
           if (metaTheme) {
-            metaTheme.setAttribute('content', t === 'dark' ? '#16171a' : '#f8fafc');
+            metaTheme.setAttribute('content', t === 'dark' ? '#181b21' : '#f8fafc');
           }
           var metaScheme = document.querySelector('meta[name="color-scheme"]');
           if (metaScheme) {

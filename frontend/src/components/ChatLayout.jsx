@@ -2064,7 +2064,7 @@ const ChatLayout = () => {
           {/* New Chat Button matching mockup: Rounded-2xl vibrant sky blue button with pill (+) icon */}
           <button
             onClick={createNewSession}
-            className="w-full flex items-center justify-center gap-2.5 py-2.5 sm:py-3 px-4 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 hover:from-blue-500 hover:to-sky-400 dark:bg-none dark:bg-[#23262e] dark:hover:bg-[#2b2f38] text-white dark:text-[#eceef2] rounded-2xl text-xs sm:text-sm font-bold shadow-md shadow-blue-500/25 hover:shadow-blue-500/40 dark:shadow-none border border-white/20 dark:border-white/10 transition-all active:scale-[0.98] cursor-pointer group"
+            className="w-full flex items-center justify-center gap-2.5 py-2.5 sm:py-3 px-4 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 hover:from-blue-500 hover:to-sky-400 dark:bg-none dark:bg-[#2a2f3b] dark:hover:bg-[#343a49] text-white dark:text-[#eceef2] rounded-2xl text-xs sm:text-sm font-bold shadow-md shadow-blue-500/25 hover:shadow-blue-500/40 dark:shadow-none border border-white/20 dark:border-white/15 transition-all active:scale-[0.98] cursor-pointer group"
           >
             <span className="w-5 h-5 rounded-full bg-white/25 group-hover:bg-white/35 flex items-center justify-center transition-colors shadow-2xs shrink-0">
               <Plus className="w-3 h-3 stroke-[2.5]" aria-hidden="true" />

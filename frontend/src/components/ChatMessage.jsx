@@ -852,7 +852,7 @@ const ChatMessage = ({
               </p>
             </div>
           ) : (
-          <div className="relative group/userbubble px-4 sm:px-5 py-3 sm:py-3.5 rounded-3xl rounded-tr-sm text-[14px] sm:text-[14.5px] leading-relaxed bg-gradient-to-tr from-indigo-600 via-blue-600 to-indigo-500 dark:bg-none dark:bg-[#262932] text-white dark:text-[#f1f3f7] shadow-md shadow-indigo-500/15 dark:shadow-none border border-indigo-400/20 dark:border-white/10 selection:bg-white/20 select-text break-words [overflow-wrap:anywhere] max-w-full overflow-hidden">
+          <div className="relative group/userbubble px-4 sm:px-5 py-3 sm:py-3.5 rounded-3xl rounded-tr-sm text-[14px] sm:text-[14.5px] leading-relaxed bg-gradient-to-tr from-indigo-600 via-blue-600 to-indigo-500 dark:bg-none dark:bg-[#2e3442] text-white dark:text-[#f1f3f7] shadow-md shadow-indigo-500/15 dark:shadow-none border border-indigo-400/20 dark:border-white/15 selection:bg-white/20 select-text break-words [overflow-wrap:anywhere] max-w-full overflow-hidden">
             <p className="whitespace-pre-wrap font-normal select-text break-words [overflow-wrap:anywhere] max-w-full">{message.content}</p>
           </div>
           )}

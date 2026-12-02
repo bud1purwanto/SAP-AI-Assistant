@@ -47,7 +47,8 @@ export function resolveTheme(theme) {
 export function applyTheme(theme) {
   const root = document.documentElement;
   const target = resolveTheme(theme);
-  const schemeVal = target === 'dark' ? 'dark' : 'only light';
+  const isSamsung = typeof navigator !== 'undefined' && /SamsungBrowser/i.test(navigator.userAgent || '');
+  const schemeVal = target === 'dark' ? 'dark' : (isSamsung ? 'light dark' : 'only light');
 
   root.setAttribute('data-theme', target);
   root.classList.toggle('dark', target === 'dark');
@@ -59,7 +60,7 @@ export function applyTheme(theme) {
   try {
     const metaTheme = document.getElementById('meta-theme-color') || document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', target === 'dark' ? '#16171a' : '#f8fafc');
+      metaTheme.setAttribute('content', target === 'dark' ? '#181b21' : '#f8fafc');
     }
     const metaScheme = document.querySelector('meta[name="color-scheme"]');
     if (metaScheme) {

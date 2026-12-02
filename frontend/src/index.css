@@ -92,23 +92,23 @@
   color-scheme: dark;
   forced-color-adjust: none;
 
-  --surface:           #16171a;
-  --surface-raised:    #1e2025;
-  --surface-sunken:    #111215;
-  --surface-hover:     #262930;
+  --surface:           #181b21;
+  --surface-raised:    #252933;
+  --surface-sunken:    #12141a;
+  --surface-hover:     #303644;
 
-  --line:              rgba(255, 255, 255, 0.08);
-  --line-strong:       rgba(255, 255, 255, 0.14);
+  --line:              rgba(255, 255, 255, 0.16);
+  --line-strong:       rgba(255, 255, 255, 0.26);
 
-  --content:           #eceef2;
-  --content-secondary: #c5c9d3;
-  --content-muted:     #8b919f;
-  --content-subtle:    #686e7c;
+  --content:           #f2f4f8;
+  --content-secondary: #d2d7e2;
+  --content-muted:     #9ba3b4;
+  --content-subtle:    #747d90;
 
-  --accent:            #4f83f1;
-  --accent-hover:      #6b99f7;
+  --accent:            #588cf5;
+  --accent-hover:      #74a1f8;
   --accent-fg:         #ffffff;
-  --accent-soft:       rgba(79, 131, 241, 0.14);
+  --accent-soft:       rgba(88, 140, 245, 0.16);
   --accent-soft-fg:    #93b7ff;
 
   --danger:            #fb7185;
